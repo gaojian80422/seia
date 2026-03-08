@@ -165,6 +165,13 @@ $$\frac{|\Delta \epsilon_{prediction}|}{\epsilon_{avg}} < \alpha \quad \text{持
 
 $$H(z_{prediction\ interface}) > \beta \quad \text{（预测接口的信息熵超过阈值）}$$
 
+**Phase 1 熵代理**（临时方案，未来可用 kernel density 估计真实连续熵）：
+
+使用 PI 输出的**时间方差**作为不确定性代理：
+- 维护 PI 输出的滑动窗口（最近 $N$ 步）
+- 计算窗口内各维度方差的均值：$\hat{H} = \frac{1}{d} \sum_{j=1}^{d} Var(z_j^{t-N:t})$
+- 方差突增（$\hat{H} > \beta$）视为高不确定性，触发横向分裂
+
 ### 4.2 分裂选择逻辑
 
 当一个节点同时满足纵向和横向触发条件时：
@@ -185,6 +192,11 @@ $$H(z_{prediction\ interface}) > \beta \quad \text{（预测接口的信息熵�
 - 分裂成本由**母体的FM余额支付**，扣除固定的 $C_{spawn}$。
 - 扣除的 $C_{spawn}$ 即为子代的**初始信用额度**。必须在此额度耗尽前使FM转正，否则进入冬眠。
 - 只有FM余额充裕的母体才有能力繁殖——自然的计划生育机制。
+
+> **Phase 1 临时预设**（未来可自适应）：
+> - $C_{spawn}$ ≈ 100 步 FM 累积值
+> - 纵向分裂阈值：$\alpha = 1 \times 10^{-4}$，$N = 50$ 步
+> - 横向熵阈值：$\beta$（方差代理，经验调优）
 
 ---
 
@@ -212,6 +224,33 @@ $$H(z_{prediction\ interface}) > \beta \quad \text{（预测接口的信息熵�
 **第三步——融合**：各自利用收到的邻居预测误差修正自己的预测。
 
 通信量是**自适应**的——环境稳定时预测准确，误差小，几乎不需要带宽；环境突变时预测失败，误差大，带宽需求自动增加。这比固定压缩率的瓶颈更高效。
+
+#### 5.2.1 横向连接数学定义
+
+设节点 A、B 为横向邻居，各自有独立输入 $input_A$、$input_B$：
+
+**Step 1 — 独立预测**：
+$$z_A = encoder_A(input_A), \quad z_B = encoder_B(input_B)$$
+
+**Step 2 — 交换预测误差**：
+$$pred_{A \to B} = lateral\_head_A(z_A) \quad \text{（A 预测 B 的 PI 信号）}$$
+$$pred_{B \to A} = lateral\_head_B(z_B) \quad \text{（B 预测 A 的 PI 信号）}$$
+$$err_{AB} = z_B - pred_{A \to B}, \quad err_{BA} = z_A - pred_{B \to A}$$
+
+**Step 3 — 融合**（两种候选方案，Phase 1 实验比较）：
+
+方案 a（残差修正）：
+$$z_A' = z_A + \alpha \cdot err_{BA}$$
+
+方案 b（门控机制）：
+$$z_A' = z_A \cdot \sigma(gate_A) + err_{BA} \cdot (1 - \sigma(gate_A))$$
+
+$$output_A = decoder_A(z_A')$$
+
+其中：
+- $lateral\_head$：PI 宽度 → PI 宽度的线性层
+- **$\alpha$ 为可学习参数**（初始 ~0.01），类似 §5.1 的缩放系数 $s$
+- 每个节点最小化两个误差：**主预测误差**（预测下一帧 vs 实际下一帧）+ **横向预测误差**（$pred_{A \to B}$ vs $z_B$）
 
 ### 5.3 物理连接的永续性
 
@@ -609,6 +648,17 @@ $$Frame = [感知区域 (Perception\ Zone)] + [语义区域 (Semantic\ Zone)]$$
 ### 14.6 输入维度的扩展
 
 输入维度增大时（如从3×3到64×64），不改变单个节点的结构。每个节点仍然只看固定大小的局部输入。输入空间的扩大通过**横向分裂**实现——更多家族覆盖更大的输入区域。
+
+#### 14.6.1 固定视野与不重叠切分
+
+每个节点的视野宽度 $W$ 是**固定的物理参数**，对应传感器覆盖范围：
+
+- 位置 $i$ 的节点看输入区域 $[i \times W, \ (i+1) \times W - 1]$
+- 横向分裂 = 在相邻空位置创建新节点
+- **不重叠**：母体和子代视野无交叉
+- 边界处信息缺失驱动横向通信——邻居的预测误差补偿边界盲区
+
+> **Phase 1 预设**：视野宽度 $W$ 等于 `observation_frame_width`，横向分裂时新节点获得相邻的等宽视野。
 
 ---
 

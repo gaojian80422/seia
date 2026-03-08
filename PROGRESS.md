@@ -1,13 +1,20 @@
 # SEIA 项目进度
 
 ## 当前阶段
-Phase 1：PyTorch 纯算法验证。**Step 0 已完成。**
+Phase 1：PyTorch 纯算法验证。**Step 0 已完成，Step 1 准备完成。**
 
 ## 当前状态
 - Step 0（1D 位移预测）验证通过：512 步训练，100% argmax 准确率，FM 为正
-- 核心代码：`src/config.py`、`src/data.py`、`src/node.py`、`src/fm.py`
-- 42 个测试全部通过
+- Step 1 准备完成：spec 更新、Rule 110 数据生成器、横向连接、拓扑管理、分裂触发
+- 核心代码：`src/config.py`、`src/data.py`、`src/node.py`、`src/fm.py`、`src/lateral.py`、`src/topology.py`、`src/bifurcation.py`
+- 97 个测试全部通过
 - 上次更新：2026-03-08
+
+## Step 1 新增模块
+- `src/lateral.py` — 横向连接（lateral_head + 残差融合，spec §5.2.1）
+- `src/topology.py` — 多节点拓扑管理（位置列表、邻居关系）
+- `src/bifurcation.py` — 分裂触发（纵向=误差平台期，横向=PI 方差代理）
+- `src/data.py:Rule110Generator` — Rule 110 细胞自动机数据生成器
 
 ## 关键发现
 
@@ -28,24 +35,33 @@ Phase 1：PyTorch 纯算法验证。**Step 0 已完成。**
 **理由**：Rao & Ballard 1999 标准实现，PyTorch autograd 天然支持。
 **代码**：`src/node.py:SEIANode.local_update()`
 
+### #3 横向连接的数学定义 → spec §5.2.1
+**决策**：三步流程（独立预测 → 交换预测误差 → 残差修正融合）。
+**α 可学习**，初始 0.01。每个节点最小化主预测误差 + 横向预测误差。
+**代码**：`src/lateral.py:LateralConnection`
+
 ### #4 FM 时间窗口 → 100 步
 **实现**：`src/fm.py:FMTracker(window_size=100)`
 
+### #5 分裂触发阈值 → Phase 1 预设
+**纵向**：α=1e-4, N=50（误差变化率低于阈值持续 50 步）
+**横向**：PI 输出时间方差作为熵代理，β=0.01
+**代码**：`src/bifurcation.py:BifurcationTrigger`
+
 ## 待解决问题（按优先级）
 
+### 优先级 1：Step 1 实验需要
+
+#### Step 1 训练循环
+**行动**：整合 Rule110 + 拓扑 + 横向连接 + 分裂触发，构建多节点训练循环。
+
 ### 优先级 2：Phase 1 实验需要
-
-#### #3 横向连接的数学定义（spec §5.2）
-**行动**：在实现 Rule 110 步骤（首次需要横向分裂）前定义数学公式。
-
-#### #5 分裂触发阈值（spec §4.1）
-**行动**：初始值 α=1e-4, β=2.0（bits）, N=50。经验调优。
 
 #### #6 挑战胜出阈值（spec §8.3）
 **行动**：初始值为低 10%、持续 50 步。经验调优。
 
 #### #7 生成代价 C_spawn 的值（spec §4.4）
-**行动**：设为等价于 100 训练步计算量的 FM 值。经验调优。
+**行动**：设为等价于 100 训练步计算量的 FM 值。Phase 1 暂设为 0 简化。
 
 ### 优先级 3：Phase 2+ 需要
 
@@ -72,7 +88,11 @@ Phase 1：PyTorch 纯算法验证。**Step 0 已完成。**
 - [x] 文档中文化与工作流重构（2026-03-08）
 - [x] #1 预测编码更新规则 → 局部梯度下降（2026-03-08）
 - [x] Step 0: 种子节点 + 1D 位移预测验证通过（2026-03-08）
+- [x] #3 横向连接数学定义 → spec §5.2.1（2026-03-08）
+- [x] #5 分裂触发阈值 → Phase 1 预设（2026-03-08）
+- [x] Step 1 准备：spec 更新 + 模块实现 + 97 测试通过（2026-03-08）
 
 ## 下一步行动
-1. 实现分裂机制（`src/bifurcation.py`）——需要先解决 #3、#5、#7
-2. Step 1: Rule 110 数据 → 触发横向分裂
+1. 构建 Step 1 多节点训练循环（单节点 → 横向分裂 → 双节点协作预测 Rule 110）
+2. 运行 Step 1 实验，记录 FM 曲线
+3. 观察横向分裂触发和三元结构涌现迹象

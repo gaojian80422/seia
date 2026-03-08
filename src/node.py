@@ -65,6 +65,33 @@ class SEIANode:
         prediction = self.decoder(prediction_interface)
         return prediction
 
+    def encode(self, observation_frame: torch.Tensor) -> torch.Tensor:
+        """仅编码：观察帧 → PI 表示。用于横向连接。
+
+        Args:
+            observation_frame: 形状 (observation_frame_width,) 的输入帧
+
+        Returns:
+            pi_output: 形状 (prediction_interface_width,) 的 PI 编码
+        """
+        return self.encoder(observation_frame)
+
+    def decode(self, pi_representation: torch.Tensor) -> torch.Tensor:
+        """仅解码：PI 表示 → 预测。用于横向连接融合后解码。
+
+        Args:
+            pi_representation: 形状 (prediction_interface_width,) 的 PI 编码
+
+        Returns:
+            prediction: 形状 (observation_frame_width,) 的预测输出
+        """
+        # 记录激活量
+        self._last_activation_count = (
+            self.config.prediction_interface_width
+            + self.config.observation_frame_width
+        )
+        return self.decoder(pi_representation)
+
     def compute_prediction_error(
         self,
         prediction: torch.Tensor,

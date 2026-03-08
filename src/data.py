@@ -1,12 +1,11 @@
 """
-1D 位移序列生成器。
+数据生成器。
 
-循环右移的 one-hot 二进制序列，用于 Step 0 验证。
-详见 testing rules: Phase 1 成功标准 Step 0。
+Step 0: ShiftSequenceGenerator — 循环右移 one-hot 序列
+Step 1: Rule110Generator — Rule 110 细胞自动机
 
-支持观察帧语义区域（详见 spec §14）：
-- 感知区域：one-hot 位置编码
-- 语义区域（可选）：象限标签 one-hot
+详见 testing rules: Phase 1 成功标准。
+支持观察帧语义区域（详见 spec §14）。
 """
 import torch
 
@@ -52,3 +51,127 @@ class ShiftSequenceGenerator:
         if not training and self.semantic_width > 0:
             mask[self.width:] = 0.0
         return mask
+
+
+class Rule110Generator:
+    """Rule 110 细胞自动机生成器。
+
+    Rule 110 是图灵完备的一维细胞自动机。
+    规则表（邻域 → 下一状态）：
+      111→0, 110→1, 101→1, 100→0, 011→1, 010→1, 001→1, 000→0
+    即十进制 110 = 二进制 01101110。
+
+    用于 Step 1 验证横向分裂。详见 spec §15.2 阶段一 Step 1。
+    """
+
+    # Rule 110 查找表：index = 4*left + 2*center + right → 下一状态
+    RULE_TABLE = [0, 1, 1, 1, 0, 1, 1, 0]
+
+    def __init__(self, width: int = 16, boundary: str = "wrap"):
+        """
+        Args:
+            width: 细胞数量（一行的宽度）
+            boundary: 边界条件，"wrap"=周期边界，"zero"=零边界
+        """
+        self.width = width
+        self.boundary = boundary
+        self._state = self._initial_state()
+        self._step = 0
+
+    def _initial_state(self) -> torch.Tensor:
+        """初始状态：中间位置为 1，其余为 0（经典单点初始条件）。"""
+        state = torch.zeros(self.width)
+        state[self.width // 2] = 1.0
+        return state
+
+    def reset(self, initial_state: torch.Tensor | None = None) -> None:
+        """重置到初始状态。
+
+        Args:
+            initial_state: 自定义初始状态，None 则用默认单点初始。
+        """
+        if initial_state is not None:
+            assert initial_state.shape == (self.width,)
+            self._state = initial_state.clone().float()
+        else:
+            self._state = self._initial_state()
+        self._step = 0
+
+    def _apply_rule(self, state: torch.Tensor) -> torch.Tensor:
+        """对一行应用 Rule 110，返回下一行。"""
+        next_state = torch.zeros_like(state)
+        n = len(state)
+        for i in range(n):
+            if self.boundary == "wrap":
+                left = int(state[(i - 1) % n].item())
+                center = int(state[i].item())
+                right = int(state[(i + 1) % n].item())
+            else:  # zero boundary
+                left = int(state[i - 1].item()) if i > 0 else 0
+                center = int(state[i].item())
+                right = int(state[i + 1].item()) if i < n - 1 else 0
+            index = 4 * left + 2 * center + right
+            next_state[i] = float(self.RULE_TABLE[index])
+        return next_state
+
+    def get_frame(self, t: int | None = None) -> torch.Tensor:
+        """返回当前帧（一行细胞状态）。
+
+        如果指定 t，从初始状态演化到第 t 步。
+        如果不指定 t，返回内部当前状态。
+        """
+        if t is not None:
+            state = self._initial_state()
+            for _ in range(t):
+                state = self._apply_rule(state)
+            return state
+        return self._state.clone()
+
+    def step(self) -> tuple[torch.Tensor, torch.Tensor]:
+        """前进一步，返回 (当前帧, 下一帧)。
+
+        用于训练：当前帧作为输入，下一帧作为预测目标。
+        """
+        current = self._state.clone()
+        self._state = self._apply_rule(self._state)
+        self._step += 1
+        return current, self._state.clone()
+
+    def generate_sequence(self, steps: int) -> torch.Tensor:
+        """生成连续多步的状态序列。
+
+        Args:
+            steps: 演化步数
+
+        Returns:
+            形状 (steps+1, width) 的张量，包含初始状态和 steps 步演化
+        """
+        self.reset()
+        sequence = [self._state.clone()]
+        for _ in range(steps):
+            self._state = self._apply_rule(self._state)
+            sequence.append(self._state.clone())
+        return torch.stack(sequence)
+
+    def get_view(self, position: int, view_width: int) -> torch.Tensor:
+        """获取指定位置节点的局部视野（详见 spec §14.6.1）。
+
+        Args:
+            position: 节点位置索引
+            view_width: 视野宽度 W
+
+        Returns:
+            形状 (view_width,) 的局部观察帧
+        """
+        start = position * view_width
+        end = start + view_width
+        if self.boundary == "wrap":
+            indices = [i % self.width for i in range(start, end)]
+            return self._state[indices]
+        else:
+            # 超出范围的部分填零
+            view = torch.zeros(view_width)
+            for j, i in enumerate(range(start, end)):
+                if 0 <= i < self.width:
+                    view[j] = self._state[i]
+            return view
