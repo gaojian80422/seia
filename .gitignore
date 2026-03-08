@@ -1,0 +1,39 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+*.egg
+dist/
+build/
+*.so
+
+# PyTorch
+*.pt
+*.pth
+*.ckpt
+
+# 实验输出（FM 曲线、日志等按需手动添加）
+experiments/output/
+
+# Jupyter
+.ipynb_checkpoints/
+
+# 环境
+.env
+.venv/
+venv/
+
+# IDE
+.vscode/
+.idea/
+
+# 系统
+.DS_Store
+Thumbs.db
+
+# pytest
+.pytest_cache/
+
+# 覆盖率
+htmlcov/
+.coverage

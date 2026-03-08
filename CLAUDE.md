@@ -40,8 +40,14 @@ Phase 1：PyTorch 纯算法验证，从 1D 位移序列数据开始。
 - 每个机制必须独立可测
 - 变量名与 spec 术语一致（如 `prediction_error`、`fm_value`、`spawn_cost`）
 - 每次实验必须记录 FM 曲线和预测误差
+
+## 入库相关
 - 使用git mv可跟踪，该文件确实要删除除外
+- 永远不要使用git push -f
+- 入库时候commit代码然后push
 
 ## 开发环境
-- cd /root/gaojian/seia_env/ && source enable  设置 GPU 开发环境
-- 回到 seia 工程目录
+- enable 脚本是 bash 格式，zsh 下不能直接 source，需用 bash -c 包裹
+- 运行命令：`bash -c 'source /root/gaojian/seia_env/enable && <命令>'`
+- 示例：`bash -c 'source /root/gaojian/seia_env/enable && python3 -m pytest tests/ -v'`
+- Python 3.10.18, PyTorch 2.7.1, CUDA 可用
