@@ -240,16 +240,23 @@ $$err_{AB} = z_B - pred_{A \to B}, \quad err_{BA} = z_A - pred_{B \to A}$$
 **Step 3 — 融合**（两种候选方案，Phase 1 实验比较）：
 
 方案 a（残差修正）：
-$$z_A' = z_A + \alpha \cdot err_{BA}$$
+$$z_A' = z_A + \alpha \cdot err_{AB}$$
+
+其中 $err_{AB} = z_B - pred_{A \to B}$ 是 A 对 B 的预测误差，代表 A 未知的 B 的信息。
+A 接收自己的预测误差（而非 B 的），实现真正的信息共享。
+$\alpha$ 通过 clamp 约束在 $[-\alpha_{max}, \alpha_{max}]$ 范围内，防止正反馈爆炸。
+
+> **设计变更**：原方案用 $err_{BA}$ 导致 $\alpha$ 爆炸式增长（放大自身信号而非引入邻居信息）。
+> Step 1 实验验证了修正后的方案（详见 devlog/step1-findings.md #1）。
 
 方案 b（门控机制）：
-$$z_A' = z_A \cdot \sigma(gate_A) + err_{BA} \cdot (1 - \sigma(gate_A))$$
+$$z_A' = z_A \cdot \sigma(gate_A) + err_{AB} \cdot (1 - \sigma(gate_A))$$
 
 $$output_A = decoder_A(z_A')$$
 
 其中：
 - $lateral\_head$：PI 宽度 → PI 宽度的线性层
-- **$\alpha$ 为可学习参数**（初始 ~0.01），类似 §5.1 的缩放系数 $s$
+- **$\alpha$ 为可学习参数**（初始 ~0.01），clamp 上限 $\alpha_{max} = 0.5$
 - 每个节点最小化两个误差：**主预测误差**（预测下一帧 vs 实际下一帧）+ **横向预测误差**（$pred_{A \to B}$ vs $z_B$）
 
 ### 5.3 物理连接的永续性

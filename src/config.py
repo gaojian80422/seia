@@ -30,6 +30,7 @@ class SEIAConfig:
 
     # 横向连接（详见 spec §5.2.1）
     lateral_alpha_init: float = 0.01  # 融合系数 α 初始值，可学习
+    lateral_alpha_max: float = 0.5  # α 绝对值上限，防止正反馈爆炸
 
     # 纵向分裂阈值（详见 spec §4.1.1，Phase 1 预设）
     vertical_split_alpha: float = 1e-4  # 误差变化率阈值

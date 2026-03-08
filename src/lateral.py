@@ -69,8 +69,14 @@ class LateralConnection:
         err_ba = z_a - pred_b_to_a  # B 对 A 的预测误差
 
         # Step 3: 融合（方案 a：残差修正）
-        z_a_fused = z_a + self.alpha_a * err_ba
-        z_b_fused = z_b + self.alpha_b * err_ab
+        # A 接收 err_ab（A 对 B 的预测误差）= A 不知道的 B 的信息
+        # B 接收 err_ba（B 对 A 的预测误差）= B 不知道的 A 的信息
+        # α 通过 clamp 约束防止正反馈爆炸
+        alpha_max = self.config.lateral_alpha_max
+        eff_alpha_a = self.alpha_a.clamp(-alpha_max, alpha_max)
+        eff_alpha_b = self.alpha_b.clamp(-alpha_max, alpha_max)
+        z_a_fused = z_a + eff_alpha_a * err_ab
+        z_b_fused = z_b + eff_alpha_b * err_ba
 
         # 横向预测误差（MSE），用于学习
         lateral_error_a = (err_ab ** 2).mean()
