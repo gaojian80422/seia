@@ -1,24 +1,26 @@
-# Testing Rules
+# 测试规则
 
-## Every Mechanism Must Be Independently Testable
-- Predictive coding learning: test on trivial 1D shift before anything else
-- Bifurcation trigger: test with synthetic loss curves
-- Freezing: test that frozen nodes stop updating but still produce predictions
-- In-place challenge: test that challenger can replace frozen node
-- FM calculation: test with known inputs and verify ranking correctness
+## 每个机制必须独立可测
+- 预测编码学习：先在 1D 位移上测试
+- 分裂触发：用合成的 loss 曲线测试
+- 冻结：验证冻结节点停止更新但仍产生预测
+- 原地挑战：验证挑战者能替换冻结节点
+- FM 计算：已知输入验证排序正确性
 
-## Experiment Logging
-- Always log FM curves (per node and aggregate)
-- Always log prediction error over time
-- Always log node count, structure topology, freezing events
-- Save checkpoints at every bifurcation and freeze event
+## 实验日志（必须记录）
+- FM 曲线（逐节点 + 汇总）
+- 预测误差随时间变化
+- 节点数量、拓扑结构、冻结事件
+- 每次分裂和冻结事件保存 checkpoint
 
-## Success Criteria (Phase 1)
-- Step 0 (1D shift): single node learns to predict shift within 256 steps
-- Step 1 (Rule 110): system triggers horizontal bifurcation to expand view
-- Step 2 (Game of Life): 2D expansion + at least one freeze + challenge cycle
-- Step 3 (Heat equation): successful domain adaptation from binary to continuous
+## Phase 1 成功标准
+| 步骤 | 数据 | 目标 |
+|------|------|------|
+| Step 0 | 1D 位移 | 单节点在 256 步内学会预测 |
+| Step 1 | Rule 110 | 触发横向分裂扩视野 |
+| Step 2 | 生命游戏 | 2D 扩展 + 至少一次冻结 + 挑战循环 |
+| Step 3 | 热传导方程 | 从二进制到连续值的跨域适应 |
 
-## Regression Tests
-- After each new mechanism, re-run all previous step verifications
-- Persistent evolution: never reset. Each step builds on previous.
+## 回归测试
+- 每实现新机制后，重新运行所有之前的步骤验证
+- 持续演化：**永不重置**，每步基于前一步构建

@@ -1,28 +1,28 @@
-# Architecture Rules
+# 架构规则
 
-## Seed Structure
-- Seed is a single MLP node with prediction interface (encoder → bottleneck → decoder)
-- Prediction interface width is a constant (simulated physical bandwidth), NEVER mutated
-- Ternary structures (conservative + radical + arbiter) may emerge but are NOT forced
+## 种子结构
+- 种子是**单个带预测接口的 MLP 节点**（编码侧 → 预测接口 → 解码侧）
+- 预测接口宽度是物理常量（模拟 Tile 间带宽），**禁止变异**
+- 三元结构（保守子代 + 激进子代 + 仲裁）可涌现，**不强制**
 
-## Bifurcation
-- Vertical (same Tile, deepen): triggered by prediction error plateau
-- Horizontal (adjacent Tile, expand view): triggered by prediction interface entropy spike
-- Default output is a SINGLE child node, not a ternary unit
-- Spawn cost paid from parent's FM balance
+## 分裂（详见 spec §4）
+- 纵向（同 Tile，加深）：预测误差平台期触发
+- 横向（相邻 Tile，扩视野）：预测接口熵激增触发
+- 默认产出**单个子代节点**，非三元单元
+- 生成代价从母体 FM 余额扣除
 
-## Connectivity
-- Vertical: prediction (top-down) + prediction error (bottom-up), with scaling coefficient s (init ~0.01)
-- Horizontal: bidirectional prediction error exchange through prediction interface bandwidth
-- Physical connections are PERMANENT. Only data semantics change, never topology.
+## 连接（详见 spec §5）
+- 纵向：预测（母体→子代） + 预测误差（子代→母体），缩放系数 s（初始 ~0.01）
+- 横向：双向预测误差交换，通过预测接口带宽
+- 物理连接**永久不变**，只有数据语义改变
 
-## Freezing
-- Bottom-up layer-by-layer freezing within a Tile
-- Freeze condition: prediction error below threshold for sustained period
-- Snapshot prediction pattern as feature identity code on freeze
-- In-place challenge mechanism: FM-triggered, time-shared on same hardware
+## 冻结（详见 spec §8）
+- Tile 内从底层（最早成熟层）向上逐层冻结
+- 冻结条件：预测误差低于阈值持续足够时间
+- 冻结时快照预测模式作为特征身份码
+- 原地挑战机制：FM 触发，分时复用同一硬件
 
-## Family
-- Family = all vertical nodes within one Tile (direct lineage)
-- Horizontal children are founders of new families on adjacent Tiles
-- Family size limited by Tile physical capacity
+## 家族（详见 spec §6）
+- 家族 = 同一 Tile 内所有纵向节点（直系血亲）
+- 横向子代是相邻 Tile 上新家族的创始人
+- 家族规模受限于 Tile 物理容量

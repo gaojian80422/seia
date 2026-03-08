@@ -1,4 +1,4 @@
-# SEIA - Self-Evolving Intelligence Architecture (自演化智能架构)
+# SEIA - Self-Evolving Intelligence Architecture（自演化智能架构）
 
 ## 语言要求
 - 交互语言用中文
@@ -8,39 +8,40 @@
 - 在必要的时候生成文档保存在项目目录
 
 ## 主动提示
-- 在必要时候提示架构，设计，文档，代码，工作流，claude code相关agent, skills, rules等是否要更新和重构
+- 在必要时候提示架构，设计，文档，代码，工作流，claude code 相关 agent, skills, rules 等是否要更新和重构
 
-## Project Overview
-A self-evolving neural architecture that grows from a minimal seed, learns via predictive coding (local prediction errors, no backpropagation), freezes mature parameters, and continuously evolves without resetting. The system is designed for eventual software-hardware co-evolution on reconfigurable chips.
+## 项目简介
+自演化神经架构，从最小种子生长，通过预测编码（局部预测误差，无反向传播）学习，冻结成熟参数，持续演化永不重置。最终目标是在可重构芯片上实现软硬件协同演化。
 
-## Current Phase
-Phase 1: Pure algorithm verification in PyTorch. Starting with 1D shift sequence data.
+## 当前阶段
+Phase 1：PyTorch 纯算法验证，从 1D 位移序列数据开始。
 
-## Tech Stack
+## 技术栈
 - Python 3.10+, PyTorch
 
-## Key Design Documents
-- `docs/principles.md` — General Principles Manual (WHY)
-- `docs/spec.md` — Technical Design Specification (WHAT & HOW)
-- `docs/TODO.md` — Open issues and items to resolve during implementation
-- `docs/conversation_history.md` — Full design discussion history
+## 核心设计文档
+- `docs/principles.md` — 总体原则手册（为什么）
+- `docs/spec.md` — 技术设计规格（是什么 & 怎么做）
+- `PROGRESS.md` — 项目进度与待解决问题
+- `docs/conversation_history.md` — 完整设计对话记录
 
-Read the relevant doc sections BEFORE implementing any mechanism. The spec has 20 chapters covering seed structure, bifurcation, connectivity, FM metrics, routing, and more.
+实现任何机制前**先读对应的 spec 章节**。spec 共 20 章，覆盖种子结构、分裂、连接、FM 度量、路由等。
 
-## Critical Constraints
-1. **Predictive coding only** — No backpropagation. Each node minimizes its own local prediction error.
-2. **Single node seed** — Start with one MLP node with prediction interface. Ternary structures may emerge, not forced.
-3. **Prediction interface width = physical bandwidth** — This is a hardware constant, never mutated.
-4. **FM denominator = energy in Joules** — In simulation, use three-proxy (compute × activations + data transferred + depth).
-5. **Never reset to zero** — Parameters evolve continuously from first training. Freezing is not deletion.
-6. **Observation frame = input** — No separate "output layer". Output is the predicted next frame.
+## 核心约束
+1. **只用预测编码** — 禁止反向传播。每个节点最小化自己的局部预测误差。
+2. **单节点种子** — 从一个带预测接口的 MLP 节点起步。三元结构可涌现，不强制。
+3. **预测接口宽度 = 物理带宽** — 硬件常量，禁止变异。
+4. **FM 分母 = 能量（焦耳）** — 模拟阶段用三维代理（算力×激活 + 数据传输量 + 深度）。
+5. **永不归零** — 参数从首次训练起持续演化。冻结不是删除。
+6. **观察帧 = 输入** — 无独立"输出层"。输出即预测的下一帧。
 
-## Coding Style
-- Small, focused modules. One mechanism per file.
-- Every mechanism must be independently testable.
-- Use descriptive variable names matching spec terminology (e.g., `prediction_error`, `fm_value`, `spawn_cost`).
-- Log FM curves and prediction errors for every experiment.
+## 代码风格
+- 小而聚焦的模块，一个机制一个文件
+- 每个机制必须独立可测
+- 变量名与 spec 术语一致（如 `prediction_error`、`fm_value`、`spawn_cost`）
+- 每次实验必须记录 FM 曲线和预测误差
+- 使用git mv可跟踪，该文件确实要删除除外
 
 ## 开发环境
-- cd /root/gaojian/seia_env/ && source enable  设置GPU开发环境
-- 回到seia工程目录
+- cd /root/gaojian/seia_env/ && source enable  设置 GPU 开发环境
+- 回到 seia 工程目录

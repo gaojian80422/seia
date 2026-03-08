@@ -1,23 +1,24 @@
-# Predictive Coding Rules
+# 预测编码规则
 
-## Core Principle
-Each node predicts its input signal and passes only the prediction error.
-Learning is purely local — no global loss backpropagation.
+## 核心原则
+每个节点预测其输入信号，只传递预测误差。
+学习纯局部——**禁止全局 loss 反向传播**。
 
-## Signal Flow
-- Top-down: node sends prediction of what it expects to receive
-- Bottom-up: receiver sends back prediction error (actual - predicted)
-- Each node updates its parameters to minimize its own prediction error
+## 信号流向（详见 spec §2.1、§5.1）
+- **母体→子代方向**：节点发送预测——"我认为你会发出这样的信号"
+- **子代→母体方向**：接收方回传预测误差——"你猜错了，差距是这么多"
+- 每个节点最小化自己的预测误差，独立更新参数
 
-## Key Implementation Notes
-- Prediction error serves THREE roles simultaneously:
-  1. Learning signal (drives parameter updates)
-  2. Growth signal (plateau triggers bifurcation)
-  3. Routing signal (magnitude determines activation depth/breadth)
-- Communication is adaptive: accurate predictions → small errors → low bandwidth usage
-- Frozen nodes still PRODUCE predictions; they just don't UPDATE parameters
+## 预测误差的三重角色
+1. **学习信号**：驱动参数更新
+2. **生长信号**：平台期触发分裂
+3. **路由信号**：幅度决定激活深度/广度
 
-## Open Item (TODO)
-- Specific parameter update rule not yet defined (see docs/TODO.md #1)
-- Options: gradient descent on local error, Hebbian-like rule, variational free energy minimization
-- Must be resolved before writing first training loop
+## 关键约束
+- 通信自适应：预测准确 → 误差小 → 带宽需求低
+- 冻结节点仍然**产生预测**，只是不再**更新参数**
+
+## 待决事项
+- 具体参数更新规则尚未确定（见 PROGRESS.md #1）
+- 候选：局部梯度下降、Hebbian 规则、变分自由能最小化
+- **必须在写第一个训练循环前解决**

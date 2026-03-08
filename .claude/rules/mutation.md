@@ -1,24 +1,24 @@
-# Mutation Rules
+# 变异规则
 
-## Four Primitives
-1. Widen: add neurons to a layer
-2. Narrow: remove low-activity neurons
-3. Deepen/Reduce: add or remove layers
-4. Add/Remove Connection: create or prune skip connections
+## 四种原语（详见 spec §7.1）
+1. 加宽（Widen）：某层增加神经元
+2. 缩窄（Narrow）：移除低活跃度神经元
+3. 加深/减层（Deepen/Reduce）：增减层数
+4. 加/减连接（Add/Remove Connection）：跳跃连接
 
-## Constraints
-- Prediction interface width is IMMUTABLE (physical constant)
-- Encoder side and decoder side mutate INDEPENDENTLY
-- In multi-child structures, each child mutates independently
+## 关键约束
+- 预测接口宽度**不可变**（物理常量，禁止变异）
+- 编码侧和解码侧**独立变异**
+- 多元结构中各子代**独立变异**
 
-## Trigger & Validation
-- Trigger: prediction error stagnation
-- Validate: compare FM before and after mutation
-  - FM improved → keep mutation
-  - FM worsened → revert mutation
-- Revert is for undecided structures, NOT for killing independent offspring
+## 触发与验证（详见 spec §7.5）
+- 触发：预测误差停滞
+- 验证：比较变异前后 FM
+  - FM 改善 → 保留
+  - FM 恶化 → 回退
+- 回退针对未定型结构，**不等于销毁独立子代**
 
-## Initial Clone + Variation
-- Child inherits ~90-95% of parent weights
-- 5-10% random perturbation injected
-- W_child = W_parent × (1 - μ) + N(0, σ²) × μ, where μ ≈ 0.1
+## 初始克隆 + 变异
+- 子代继承母体 ~90-95% 权重
+- 注入 5-10% 随机扰动
+- W_child = W_parent × (1 - μ) + N(0, σ²) × μ，μ ≈ 0.1

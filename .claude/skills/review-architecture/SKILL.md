@@ -6,14 +6,14 @@ context: fork
 agent: Explore
 ---
 
-# Review Architecture Alignment
+# 架构对齐审查
 
-1. Read `docs/spec.md` and `docs/principles.md`
-2. Scan all files in `src/` for mechanism implementations
-3. For each mechanism, verify:
-   - Matches spec chapter (cross-reference §numbers)
-   - No violations of principles (especially: no backprop, no forced ternary, prediction interface immutable)
-   - FM calculation consistent across all uses
-   - Naming follows coding-style rules
-4. Check for spec items that are NOT yet implemented
-5. Produce a summary: aligned / misaligned / missing items
+1. 阅读 `docs/spec.md` 和 `docs/principles.md`
+2. 扫描 `src/` 中所有机制的实现
+3. 逐机制验证：
+   - 是否与 spec 章节一致（交叉引用 § 编号）
+   - 是否违反核心原则（禁止反向传播、不强制三元、预测接口不可变）
+   - FM 计算在所有使用处是否一致
+   - 命名是否符合代码风格规则
+4. 检查 spec 中尚未实现的项目
+5. 输出总结：一致 / 不一致 / 缺失项
