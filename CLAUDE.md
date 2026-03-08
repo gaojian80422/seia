@@ -4,6 +4,12 @@
 - 交互语言用中文
 - 除代码外其他用中文，文档，代码注释等
 
+## 文档
+- 在必要的时候生成文档保存在项目目录
+
+## 主动提示
+- 在必要时候提示架构，设计，文档，代码，工作流，claude code相关agent, skills, rules等是否要更新和重构
+
 ## Project Overview
 A self-evolving neural architecture that grows from a minimal seed, learns via predictive coding (local prediction errors, no backpropagation), freezes mature parameters, and continuously evolves without resetting. The system is designed for eventual software-hardware co-evolution on reconfigurable chips.
 
