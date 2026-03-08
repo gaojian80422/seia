@@ -12,8 +12,9 @@ build/
 *.pth
 *.ckpt
 
-# 实验输出（FM 曲线、日志等按需手动添加）
+# 实验输出
 experiments/output/
+data/checkpoints/
 
 # Jupyter
 .ipynb_checkpoints/
