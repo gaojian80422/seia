@@ -14,18 +14,21 @@
 自演化神经架构，从最小种子生长，通过预测编码（局部预测误差，无反向传播）学习，冻结成熟参数，持续演化永不重置。最终目标是在可重构芯片上实现软硬件协同演化。
 
 ## 当前阶段
-Phase 1：PyTorch 纯算法验证，从 1D 位移序列数据开始。
+Phase 1：PyTorch 纯算法验证。Step 0 已完成，下一步 Step 1（Rule 110）。
 
 ## 技术栈
 - Python 3.10+, PyTorch
 
-## 核心设计文档
+## 文档架构
+- `PROGRESS.md` — 项目状态快照（/clear 后的恢复入口，只保留最新状态）
 - `docs/principles.md` — 总体原则手册（为什么）
 - `docs/spec.md` — 技术设计规格（是什么 & 怎么做）
-- `PROGRESS.md` — 项目进度与待解决问题
-- `docs/conversation_history.md` — 完整设计对话记录
+- `docs/doc-guide.md` — 文档架构指南（详细的组织规则）
+- `devlog/stepN-findings.md` — 各 Step 的实验发现与调试结论
+- `docs/conversation_history.md` — 设计对话记录
 
 实现任何机制前**先读对应的 spec 章节**。spec 共 20 章，覆盖种子结构、分裂、连接、FM 度量、路由等。
+实验完成后**先写 devlog 记录发现**，再更新 PROGRESS.md。
 
 ## 核心约束
 1. **只用预测编码** — 禁止反向传播。每个节点最小化自己的局部预测误差。
