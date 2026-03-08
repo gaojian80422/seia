@@ -16,6 +16,9 @@ build/
 experiments/output/
 data/checkpoints/
 
+# 对话导出
+exports/
+
 # Jupyter
 .ipynb_checkpoints/
 
