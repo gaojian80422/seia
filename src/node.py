@@ -66,21 +66,28 @@ class SEIANode:
         return prediction
 
     def compute_prediction_error(
-        self, prediction: torch.Tensor, actual_next_frame: torch.Tensor
+        self,
+        prediction: torch.Tensor,
+        actual_next_frame: torch.Tensor,
+        mask: torch.Tensor | None = None,
     ) -> torch.Tensor:
-        """计算预测误差（MSE）。
+        """计算预测误差（MSE），支持掩码（详见 spec §14 掩码机制）。
 
         详见 spec §2.1.1：每个节点预测它将收到的输入信号，然后只传递预测误差。
 
         Args:
             prediction: 节点的预测输出
             actual_next_frame: 实际的下一帧
+            mask: 可选掩码向量，1=有观察值产生误差，0=需预测不产生误差
 
         Returns:
             prediction_error: 标量，MSE 预测误差
         """
-        prediction_error = torch.mean((prediction - actual_next_frame) ** 2)
-        return prediction_error
+        element_errors = (prediction - actual_next_frame) ** 2
+        if mask is not None:
+            element_errors = element_errors * mask
+            return element_errors.sum() / mask.sum()
+        return element_errors.mean()
 
     def local_update(self, prediction_error: torch.Tensor) -> float:
         """局部梯度下降更新。

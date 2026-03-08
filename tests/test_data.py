@@ -55,3 +55,47 @@ class TestShiftSequenceGenerator:
         assert frame.shape == (8,)
         assert gen.get_frame(7).argmax().item() == 7
         assert gen.get_frame(8).argmax().item() == 0  # 回到起点
+
+
+class TestSemanticRegion:
+    """语义区域功能测试（详见 spec §14）。"""
+
+    def test_semantic_frame_width(self):
+        """frame_width = width + semantic_width"""
+        gen = ShiftSequenceGenerator(width=16, semantic_width=4)
+        assert gen.frame_width == 20
+        assert gen.get_frame(0).shape == (20,)
+
+    def test_semantic_region_one_hot(self):
+        """语义区域是正确的象限 one-hot"""
+        gen = ShiftSequenceGenerator(width=16, semantic_width=4)
+        # 位置 0-3 → 象限 0，4-7 → 象限 1，8-11 → 象限 2，12-15 → 象限 3
+        for t in range(16):
+            frame = gen.get_frame(t)
+            position = t % 16
+            expected_quadrant = position // 4
+            semantic = frame[16:]
+            assert semantic.sum().item() == 1.0, f"时间步 {t} 语义区域不是 one-hot"
+            assert semantic.argmax().item() == expected_quadrant, (
+                f"时间步 {t} 象限错误: 期望 {expected_quadrant}, 得到 {semantic.argmax().item()}"
+            )
+
+    def test_no_semantic_backward_compatible(self):
+        """semantic_width=0 与原行为完全一致"""
+        gen_old = ShiftSequenceGenerator(width=16)
+        gen_new = ShiftSequenceGenerator(width=16, semantic_width=0)
+        assert gen_new.frame_width == 16
+        for t in range(32):
+            assert torch.equal(gen_old.get_frame(t), gen_new.get_frame(t))
+
+    def test_semantic_mask_shape(self):
+        """掩码形状与帧一致"""
+        gen = ShiftSequenceGenerator(width=16, semantic_width=4)
+        assert gen.get_mask(training=True).shape == (20,)
+        assert gen.get_mask(training=False).shape == (20,)
+
+    def test_no_semantic_mask(self):
+        """无语义区域时掩码始终全 1"""
+        gen = ShiftSequenceGenerator(width=16, semantic_width=0)
+        assert gen.get_mask(training=True).sum().item() == 16.0
+        assert gen.get_mask(training=False).sum().item() == 16.0
