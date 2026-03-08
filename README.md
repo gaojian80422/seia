@@ -4,8 +4,8 @@
 seia_project/
 ├── CLAUDE.md                          # 项目记忆文件，每次Claude Code会话自动加载
 ├── docs/
-│   ├── principles_v3.1.md             # 总体原则手册 v3.1（已修复全部错误）
-│   ├── spec_v3.1.md                   # 技术设计规格 v3.1（已修复全部错误）
+│   ├── principles.md                  # 总体原则手册 v3.1（已修复全部错误）
+│   ├── spec.md                        # 技术设计规格 v3.1（已修复全部错误）
 │   ├── TODO.md                        # 12个待解决问题（按优先级排序）
 │   └── conversation_history.md        # 完整对话记录（需你手动放入）
 ├── .claude/
@@ -30,7 +30,4 @@ seia_project/
 
 ## 使用方式
 
-1. 解压 seia_project.tar.gz 到你的工作目录
-2. 将完整对话记录放入 docs/conversation_history.md
-3. 在项目目录下启动 Claude Code
-4. 第一个任务：解决 TODO.md 中的 #1（预测编码更新规则），然后实现种子节点并在1D位移数据上验证
+1. 第一个任务：解决 TODO.md 中的 #1（预测编码更新规则），然后实现种子节点并在1D位移数据上验证

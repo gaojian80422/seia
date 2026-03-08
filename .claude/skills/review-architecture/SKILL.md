@@ -8,7 +8,7 @@ agent: Explore
 
 # Review Architecture Alignment
 
-1. Read `docs/spec_v3.1.md` and `docs/principles_v3.1.md`
+1. Read `docs/spec.md` and `docs/principles.md`
 2. Scan all files in `src/` for mechanism implementations
 3. For each mechanism, verify:
    - Matches spec chapter (cross-reference §numbers)

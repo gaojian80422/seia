@@ -1,5 +1,9 @@
 # SEIA - Self-Evolving Intelligence Architecture (自演化智能架构)
 
+## 语言要求
+- 交互语言用中文
+- 除代码外其他用中文，文档，代码注释等
+
 ## Project Overview
 A self-evolving neural architecture that grows from a minimal seed, learns via predictive coding (local prediction errors, no backpropagation), freezes mature parameters, and continuously evolves without resetting. The system is designed for eventual software-hardware co-evolution on reconfigurable chips.
 
@@ -8,11 +12,10 @@ Phase 1: Pure algorithm verification in PyTorch. Starting with 1D shift sequence
 
 ## Tech Stack
 - Python 3.10+, PyTorch
-- Language: Code in English, comments bilingual (Chinese/English) OK
 
 ## Key Design Documents
-- `docs/principles_v3.1.md` — General Principles Manual (WHY)
-- `docs/spec_v3.1.md` — Technical Design Specification (WHAT & HOW)
+- `docs/principles.md` — General Principles Manual (WHY)
+- `docs/spec.md` — Technical Design Specification (WHAT & HOW)
 - `docs/TODO.md` — Open issues and items to resolve during implementation
 - `docs/conversation_history.md` — Full design discussion history
 
@@ -31,3 +34,7 @@ Read the relevant doc sections BEFORE implementing any mechanism. The spec has 2
 - Every mechanism must be independently testable.
 - Use descriptive variable names matching spec terminology (e.g., `prediction_error`, `fm_value`, `spawn_cost`).
 - Log FM curves and prediction errors for every experiment.
+
+## 开发环境
+- cd /root/gaojian/seia_env/ && source enable  设置GPU开发环境
+- 回到seia工程目录
