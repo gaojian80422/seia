@@ -46,3 +46,15 @@ class SEIAConfig:
     # 克隆变异参数（详见 spec §7.7）
     clone_mutation_rate: float = 0.1  # μ ≈ 0.1
     clone_noise_std: float = 0.01  # σ
+
+    # --- Step 2 新增：冻结与挑战参数 ---
+
+    # 冻结条件（详见 spec §8.1）
+    freeze_error_threshold: float = 0.05  # 预测误差低于此值
+    freeze_patience: int = 100  # 持续低于阈值的步数
+
+    # 挑战条件（详见 spec §8.3）
+    challenge_error_threshold: float = 0.15  # 冻结节点误差高于此值触发挑战
+    challenge_patience: int = 50  # 持续高于阈值的步数
+    challenge_win_margin: float = 0.1  # 挑战者误差低于冻结节点 10% 即胜出
+    challenge_win_patience: int = 50  # 挑战者持续优于冻结节点的步数

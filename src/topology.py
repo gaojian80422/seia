@@ -2,6 +2,7 @@
 多节点拓扑管理。
 
 管理节点的空间位置、邻居关系、横向连接。
+1D 拓扑用于 Step 0-1，2D 拓扑用于 Step 2+。
 详见 spec §6（家族）、§14.6.1（固定视野与不重叠切分）。
 """
 from typing import Optional
@@ -10,6 +11,7 @@ from src.config import SEIAConfig
 from src.node import SEIANode
 from src.lateral import LateralConnection
 from src.fm import FMTracker
+from src.freezing import FreezingTracker
 
 
 class NodeSlot:
@@ -148,5 +150,191 @@ class Topology:
 
     @property
     def positions(self) -> list[int]:
+        """所有已占用位置（排序）。"""
+        return sorted(self.slots.keys())
+
+
+class NodeSlot2D:
+    """2D 拓扑中的节点槽位。
+
+    包含节点、FM 追踪器、冻结追踪器、以及与邻居的横向连接。
+    """
+
+    def __init__(
+        self,
+        position: tuple[int, int],
+        node: SEIANode,
+        fm_tracker: FMTracker,
+        freezing_tracker: FreezingTracker,
+    ):
+        self.position = position
+        self.node = node
+        self.fm_tracker = fm_tracker
+        self.freezing_tracker = freezing_tracker
+
+
+class Topology2D:
+    """2D 拓扑管理器。
+
+    管理节点在二维网格上的位置和邻居关系。
+    每个节点负责输入空间的一个不重叠 2D 区域（详见 spec §14.6.1）。
+    用于 Step 2（Game of Life）。
+    """
+
+    def __init__(
+        self,
+        config: SEIAConfig,
+        grid_height: int,
+        grid_width: int,
+        patch_h: int,
+        patch_w: int,
+    ):
+        """
+        Args:
+            config: 全局配置
+            grid_height: 输入空间总高度
+            grid_width: 输入空间总宽度
+            patch_h: 每个节点的视野高度
+            patch_w: 每个节点的视野宽度
+        """
+        self.config = config
+        self.grid_height = grid_height
+        self.grid_width = grid_width
+        self.patch_h = patch_h
+        self.patch_w = patch_w
+        self.max_rows = grid_height // patch_h
+        self.max_cols = grid_width // patch_w
+
+        # 位置 (row, col) → 节点槽位
+        self.slots: dict[tuple[int, int], NodeSlot2D] = {}
+        # 连接 (pos_a, pos_b) → LateralConnection，pos_a < pos_b 字典序
+        self.connections: dict[tuple[tuple[int, int], tuple[int, int]], LateralConnection] = {}
+
+    def add_node(self, row: int, col: int) -> NodeSlot2D:
+        """在指定 2D 位置创建并添加节点。
+
+        observation_frame_width = patch_h * patch_w（展平后的 2D 视野）。
+        """
+        pos = (row, col)
+        assert 0 <= row < self.max_rows and 0 <= col < self.max_cols, (
+            f"位置 {pos} 超出范围 ({self.max_rows}, {self.max_cols})"
+        )
+        assert pos not in self.slots, f"位置 {pos} 已有节点"
+
+        # 为 2D 视野创建适配的 config
+        frame_width = self.patch_h * self.patch_w
+        node_config = SEIAConfig(
+            prediction_interface_width=self.config.prediction_interface_width,
+            observation_frame_width=frame_width,
+            learning_rate=self.config.learning_rate,
+            fm_window_size=self.config.fm_window_size,
+            lateral_alpha_init=self.config.lateral_alpha_init,
+            lateral_alpha_max=self.config.lateral_alpha_max,
+            freeze_error_threshold=self.config.freeze_error_threshold,
+            freeze_patience=self.config.freeze_patience,
+            challenge_error_threshold=self.config.challenge_error_threshold,
+            challenge_patience=self.config.challenge_patience,
+            challenge_win_margin=self.config.challenge_win_margin,
+            challenge_win_patience=self.config.challenge_win_patience,
+            clone_mutation_rate=self.config.clone_mutation_rate,
+            clone_noise_std=self.config.clone_noise_std,
+        )
+
+        node = SEIANode(node_config)
+        fm_tracker = FMTracker(window_size=self.config.fm_window_size)
+        freezing_tracker = FreezingTracker(self.config)
+        slot = NodeSlot2D(
+            position=pos,
+            node=node,
+            fm_tracker=fm_tracker,
+            freezing_tracker=freezing_tracker,
+        )
+        self.slots[pos] = slot
+        return slot
+
+    def add_node_from_parent(
+        self, row: int, col: int, parent: SEIANode
+    ) -> NodeSlot2D:
+        """从母体克隆+变异创建子代节点。"""
+        import torch
+
+        slot = self.add_node(row, col)
+        child = slot.node
+        mu = self.config.clone_mutation_rate
+        sigma = self.config.clone_noise_std
+
+        parent_state = parent.get_state()
+        child.load_state(parent_state)
+
+        for module in [child.encoder, child.decoder]:
+            for param in module.parameters():
+                noise = torch.randn_like(param.data) * sigma
+                param.data = param.data * (1 - mu) + noise * mu
+
+        return slot
+
+    def _conn_key(
+        self, pos_a: tuple[int, int], pos_b: tuple[int, int]
+    ) -> tuple[tuple[int, int], tuple[int, int]]:
+        """返回标准化的连接键（字典序较小的在前）。"""
+        return (pos_a, pos_b) if pos_a < pos_b else (pos_b, pos_a)
+
+    def connect_lateral(
+        self, pos_a: tuple[int, int], pos_b: tuple[int, int]
+    ) -> LateralConnection:
+        """建立两个位置间的横向连接。"""
+        assert pos_a in self.slots, f"位置 {pos_a} 无节点"
+        assert pos_b in self.slots, f"位置 {pos_b} 无节点"
+        key = self._conn_key(pos_a, pos_b)
+        if key in self.connections:
+            return self.connections[key]
+
+        # 使用节点的 config（含正确的 observation_frame_width）
+        conn_config = SEIAConfig(
+            prediction_interface_width=self.config.prediction_interface_width,
+            lateral_alpha_init=self.config.lateral_alpha_init,
+            lateral_alpha_max=self.config.lateral_alpha_max,
+        )
+        conn = LateralConnection(conn_config)
+        self.connections[key] = conn
+        return conn
+
+    def get_connection(
+        self, pos_a: tuple[int, int], pos_b: tuple[int, int]
+    ) -> LateralConnection | None:
+        """获取两个位置间的横向连接（如有）。"""
+        key = self._conn_key(pos_a, pos_b)
+        return self.connections.get(key)
+
+    def get_neighbors(self, row: int, col: int) -> list[tuple[int, int]]:
+        """获取指定位置的已有邻居列表（4 方向）。"""
+        pos = (row, col)
+        neighbors = []
+        for dr, dc in [(-1, 0), (1, 0), (0, -1), (0, 1)]:
+            nr, nc = row + dr, col + dc
+            if (nr, nc) in self.slots:
+                neighbors.append((nr, nc))
+        return neighbors
+
+    def get_empty_neighbors(self, row: int, col: int) -> list[tuple[int, int]]:
+        """获取指定位置旁边的空位置列表（可用于横向分裂）。"""
+        candidates = []
+        for dr, dc in [(-1, 0), (1, 0), (0, -1), (0, 1)]:
+            nr, nc = row + dr, col + dc
+            if (
+                0 <= nr < self.max_rows
+                and 0 <= nc < self.max_cols
+                and (nr, nc) not in self.slots
+            ):
+                candidates.append((nr, nc))
+        return candidates
+
+    @property
+    def node_count(self) -> int:
+        """当前节点数量。"""
+        return len(self.slots)
+
+    @property
+    def positions(self) -> list[tuple[int, int]]:
         """所有已占用位置（排序）。"""
         return sorted(self.slots.keys())
