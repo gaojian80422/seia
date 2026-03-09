@@ -3,10 +3,14 @@
 
 Step 0: ShiftSequenceGenerator — 循环右移 one-hot 序列
 Step 1: Rule110Generator — Rule 110 细胞自动机
+Step 2: GameOfLifeGenerator — Conway's Game of Life
+Step 3: HeatDiffusionGenerator — 2D 热传导方程
 
 详见 testing rules: Phase 1 成功标准。
 支持观察帧语义区域（详见 spec §14）。
 """
+import math
+
 import torch
 
 
@@ -350,3 +354,244 @@ class GameOfLifeGenerator:
             self._state = self._apply_rule(self._state)
             sequence.append(self._state.clone())
         return torch.stack(sequence)
+
+
+class HeatDiffusionGenerator:
+    """2D 热传导方程有限差分求解器。
+
+    PDE: ∂T/∂t = α ∇²T
+    离散化: T_new = T + r * (T_up + T_down + T_left + T_right - 4*T)
+    其中 r = alpha * dt / dx²
+
+    用于 Step 3 验证跨域适应（从二进制到连续值）。
+    详见 spec §15.2 阶段一 Step 3。
+    """
+
+    def __init__(
+        self,
+        height: int = 16,
+        width: int = 16,
+        alpha: float = 0.25,
+        dt: float = 0.5,
+        dx: float = 1.0,
+        boundary: str = "dirichlet",
+        boundary_value: float = 0.0,
+    ):
+        """
+        Args:
+            height: 网格高度
+            width: 网格宽度
+            alpha: 热扩散系数
+            dt: 时间步长
+            dx: 空间步长
+            boundary: 边界条件 "dirichlet"（固定温度）/"neumann"（零通量）/"wrap"（周期）
+            boundary_value: Dirichlet 边界固定温度值
+        """
+        self.height = height
+        self.width = width
+        self.alpha = alpha
+        self.dt = dt
+        self.dx = dx
+        self.boundary = boundary
+        self.boundary_value = boundary_value
+        self._validate_cfl()
+        self._state = torch.rand(height, width)
+        self._step = 0
+
+    def _validate_cfl(self) -> None:
+        """CFL 稳定性检查：r = alpha * dt / dx² <= 0.25。"""
+        r = self.alpha * self.dt / (self.dx ** 2)
+        if r > 0.25:
+            raise ValueError(
+                f"CFL 条件不满足: r = {r:.4f} > 0.25。"
+                f"请减小 alpha*dt/dx²（当前 alpha={self.alpha}, dt={self.dt}, dx={self.dx}）"
+            )
+
+    @property
+    def r(self) -> float:
+        """扩散数 r = alpha * dt / dx²。"""
+        return self.alpha * self.dt / (self.dx ** 2)
+
+    def reset(
+        self,
+        initial_state: torch.Tensor | None = None,
+        seed: int | None = None,
+        initial_condition: str = "random",
+    ) -> None:
+        """重置到指定或生成的初始状态。
+
+        Args:
+            initial_state: 自定义初始状态 (height, width)，优先于 initial_condition
+            seed: 随机种子
+            initial_condition: "random"/"gaussian"/"multi_source"/"step"
+        """
+        if initial_state is not None:
+            assert initial_state.shape == (self.height, self.width)
+            self._state = initial_state.clone().float()
+        else:
+            if seed is not None:
+                torch.manual_seed(seed)
+            self._state = self._generate_initial(initial_condition)
+        self._step = 0
+
+    def _generate_initial(self, condition: str) -> torch.Tensor:
+        """生成初始温度场。"""
+        h, w = self.height, self.width
+        if condition == "random":
+            return torch.rand(h, w)
+        elif condition == "gaussian":
+            # 中心高斯热源
+            y = torch.arange(h, dtype=torch.float32)
+            x = torch.arange(w, dtype=torch.float32)
+            yy, xx = torch.meshgrid(y, x, indexing="ij")
+            cy, cx = h / 2.0, w / 2.0
+            sigma = min(h, w) / 4.0
+            field = torch.exp(-((yy - cy) ** 2 + (xx - cx) ** 2) / (2 * sigma ** 2))
+            return field
+        elif condition == "multi_source":
+            # 多个随机高斯热源
+            n_sources = torch.randint(2, 5, (1,)).item()
+            field = torch.zeros(h, w)
+            y = torch.arange(h, dtype=torch.float32)
+            x = torch.arange(w, dtype=torch.float32)
+            yy, xx = torch.meshgrid(y, x, indexing="ij")
+            for _ in range(n_sources):
+                cy = torch.rand(1).item() * h
+                cx = torch.rand(1).item() * w
+                sigma = min(h, w) / 6.0 + torch.rand(1).item() * min(h, w) / 6.0
+                amp = 0.5 + torch.rand(1).item() * 0.5
+                field += amp * torch.exp(
+                    -((yy - cy) ** 2 + (xx - cx) ** 2) / (2 * sigma ** 2)
+                )
+            return field.clamp(0.0, 1.0)
+        elif condition == "step":
+            # 阶跃函数：左半 T=1 右半 T=0
+            field = torch.zeros(h, w)
+            field[:, : w // 2] = 1.0
+            return field
+        else:
+            raise ValueError(f"未知初始条件: {condition}")
+
+    def _apply_boundary(self, state: torch.Tensor) -> torch.Tensor:
+        """应用边界条件，返回含边界的扩展状态用于差分计算。
+
+        返回 (height+2, width+2) 的 padded 张量。
+        """
+        h, w = self.height, self.width
+        padded = torch.zeros(h + 2, w + 2)
+        padded[1:-1, 1:-1] = state
+
+        if self.boundary == "dirichlet":
+            # 固定温度边界
+            padded[0, :] = self.boundary_value
+            padded[-1, :] = self.boundary_value
+            padded[:, 0] = self.boundary_value
+            padded[:, -1] = self.boundary_value
+        elif self.boundary == "neumann":
+            # 零通量边界（镜像）
+            padded[0, 1:-1] = state[0, :]
+            padded[-1, 1:-1] = state[-1, :]
+            padded[1:-1, 0] = state[:, 0]
+            padded[1:-1, -1] = state[:, -1]
+            # 角落
+            padded[0, 0] = state[0, 0]
+            padded[0, -1] = state[0, -1]
+            padded[-1, 0] = state[-1, 0]
+            padded[-1, -1] = state[-1, -1]
+        elif self.boundary == "wrap":
+            # 周期边界
+            padded[0, 1:-1] = state[-1, :]
+            padded[-1, 1:-1] = state[0, :]
+            padded[1:-1, 0] = state[:, -1]
+            padded[1:-1, -1] = state[:, 0]
+            padded[0, 0] = state[-1, -1]
+            padded[0, -1] = state[-1, 0]
+            padded[-1, 0] = state[0, -1]
+            padded[-1, -1] = state[0, 0]
+        else:
+            raise ValueError(f"未知边界条件: {self.boundary}")
+
+        return padded
+
+    def _diffuse_step(self, state: torch.Tensor) -> torch.Tensor:
+        """一步有限差分扩散。"""
+        padded = self._apply_boundary(state)
+        center = padded[1:-1, 1:-1]
+        up = padded[:-2, 1:-1]
+        down = padded[2:, 1:-1]
+        left = padded[1:-1, :-2]
+        right = padded[1:-1, 2:]
+        new_state = center + self.r * (up + down + left + right - 4 * center)
+        return new_state.clamp(0.0, 1.0)
+
+    def step(self) -> tuple[torch.Tensor, torch.Tensor]:
+        """前进一步，返回 (当前帧, 下一帧)。"""
+        current = self._state.clone()
+        self._state = self._diffuse_step(self._state)
+        self._step += 1
+        return current, self._state.clone()
+
+    def get_frame(self) -> torch.Tensor:
+        """返回当前帧（2D 温度场），形状 (height, width)。"""
+        return self._state.clone()
+
+    def get_view_2d(
+        self,
+        row: int,
+        col: int,
+        patch_h: int,
+        patch_w: int,
+    ) -> torch.Tensor:
+        """获取 2D 位置 (row, col) 节点的局部视野，展平返回。
+
+        与 GameOfLifeGenerator.get_view_2d 接口一致。
+
+        Args:
+            row: 节点行索引
+            col: 节点列索引
+            patch_h: 视野高度
+            patch_w: 视野宽度
+
+        Returns:
+            形状 (patch_h * patch_w,) 的观察帧（连续值 [0,1]）
+        """
+        r_start = row * patch_h
+        c_start = col * patch_w
+        patch = self._state[r_start:r_start + patch_h, c_start:c_start + patch_w]
+        return patch.reshape(-1)
+
+    def generate_sequence(self, steps: int) -> torch.Tensor:
+        """生成连续多步的温度场序列。
+
+        Args:
+            steps: 演化步数
+
+        Returns:
+            形状 (steps+1, height, width) 的张量
+        """
+        sequence = [self._state.clone()]
+        for _ in range(steps):
+            self._state = self._diffuse_step(self._state)
+            sequence.append(self._state.clone())
+        return torch.stack(sequence)
+
+    def set_diffusion_params(
+        self,
+        alpha: float | None = None,
+        boundary: str | None = None,
+        boundary_value: float | None = None,
+    ) -> None:
+        """修改扩散参数（模拟环境漂移，对标 GoL 的 set_rule）。
+
+        Args:
+            alpha: 新的热扩散系数
+            boundary: 新的边界条件
+            boundary_value: 新的 Dirichlet 边界温度
+        """
+        if alpha is not None:
+            self.alpha = alpha
+        if boundary is not None:
+            self.boundary = boundary
+        if boundary_value is not None:
+            self.boundary_value = boundary_value
+        self._validate_cfl()
