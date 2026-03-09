@@ -1,7 +1,7 @@
 # SEIA 项目进度
 
 ## 当前阶段
-**Phase 3 进行中**。Step 11（多 Tile 空间协作）完成。
+**Phase 3 进行中**。Step 12（多 Tile WTA）完成。
 
 ## 当前状态
 - Step 0-3（Phase 1）全部验证通过
@@ -13,10 +13,50 @@
 - Step 9（预测误差路由）验证通过：4/4 标准达成
 - Step 10（自主生长 + WTA 竞争）验证通过：4/4 标准达成
 - Step 11（多 Tile 空间协作）完成：3/4 标准达成（lateral 提升未达 10%）
+- Step 12（多 Tile WTA）验证通过：5/5 标准达成
 - 核心代码：`src/{config,data,node,fm,lateral,topology,bifurcation,freezing,vertical,mutation,operator_library,warmup,routing}.py`
-- 实验脚本：`experiments/{step0_1d_shift,step1_rule110,step2_game_of_life,step3_heat_diffusion,step4_reaction_diffusion,step5_mutation,step6_operator_library,step7_mnist,step8_mnist_growth,step9_routing,step10_autonomous_growth,step11_multi_tile}.py`
-- 518 个测试通过（498 旧 + 20 新）
+- 实验脚本：`experiments/{step0_1d_shift,step1_rule110,step2_game_of_life,step3_heat_diffusion,step4_reaction_diffusion,step5_mutation,step6_operator_library,step7_mnist,step8_mnist_growth,step9_routing,step10_autonomous_growth,step11_multi_tile,step12_multi_tile_wta}.py`
+- 537 个测试通过（518 旧 + 19 新）
 - 上次更新：2026-03-09
+
+## Step 12 新增
+- `experiments/step12_multi_tile_wta.py` — 多 Tile WTA 实验（**新建**）
+  - MNIST 28×28 → 2×2 网格，每 Tile 内 WTA 竞争 + 跨 Tile 语义聚合
+  - Phase A: 种子训练 / Phase B: Per-Tile WTA 竞争 / Phase C: 评估 / Phase D: 分析
+  - 不使用 lateral 连接（Step 11 洞见十九）
+- `tests/test_step12.py` — 19 个测试（15 quick + 4 functional）
+- `devlog/step12-findings.md` — 实验发现
+
+## Step 12 关键发现
+
+### 空间分区 + WTA 几乎等效全图 WTA（P3 观察）
+80.8% vs 全图 WTA 81.7%，仅差 0.9%。每 Tile 只看 1/4 像素（196 vs 784），但 WTA 竞争专化 + 跨 Tile 语义平均聚合几乎恢复全图信息水平。验证了 spec §10.2 两级路由架构的可行性。
+
+### WTA 竞争对有限视野 Tile 的提升极其显著（P3 观察）
+WTA 聚合 80.8% vs 单节点聚合 50.7%，+30.1%。局部 patch 信息密度低，需要多节点分工。
+
+### 分裂极其活跃，无冻结事件（P2 改进）
+4 Tile 全部 554 步内填满 8 节点（28 次自然分裂），但零冻结。25:1 压缩比的 PI variance 基线更高，分裂极快。WTA 分散训练导致每节点有效训练步数不足以触发冻结。
+
+### 核心模块零修改第十次验证（洞见九）
+所有 `src/` 文件未修改。
+
+详见 `devlog/step12-findings.md`。
+
+## Step 12 实验结果
+
+| 指标 | 值 |
+|------|------|
+| WTA 聚合准确率（测试集）| 80.8% |
+| WTA 聚合准确率（训练集）| 81.5% |
+| 单节点聚合基线 | 50.7% |
+| Step 11 隔离聚合参考 | 70.5% |
+| Step 10 全图 WTA 参考 | 81.7% |
+| 总节点数 | 32（4 Tile × 8）|
+| 分裂事件 | 28（全部自然触发）|
+| 冻结事件 | 0 |
+| 核心模块零修改 | 是（第 10 次）|
+| 测试总数 | 537（+19）|
 
 ## Step 11 新增
 - `experiments/step11_multi_tile.py` — 多 Tile 空间协作实验（**新建**）
@@ -349,13 +389,15 @@ Deepen 后误差升 270%，但最终降至基线的 44%（0.0135→0.0059）。
 - [x] Step 10 完成：自主生长 + WTA 竞争专化 + 473 测试通过（2026-03-09）
 - [x] 技术债务清理：#7（FM 余额 + C_spawn）+ #13（冻结/挑战自适应阈值）+ #15（FM 回退验证）+ 498 测试通过（2026-03-09）
 - [x] Step 11 完成：多 Tile 空间协作 + 518 测试通过（2026-03-09）
+- [x] Step 12 完成：多 Tile WTA + 537 测试通过（2026-03-09）
 
 ## 下一步：Phase 3 继续
 
-Step 11 验证了多 Tile 空间分区框架（70.5% 隔离聚合），但 lateral PI 交换对静态分类无效。
+Step 12 验证了两级路由架构（每 Tile WTA + 跨 Tile 聚合，80.8%），接近全图 WTA 的 81.7%。
 下一步可考虑：
-- Step 10 WTA + Step 11 空间分区结合（每 Tile 内多节点 WTA 竞争）
 - 动态场景下的多 Tile lateral 验证（lateral 设计假设更匹配时序/空间动态数据）
+- 更大网格（3×3 或 4×4）验证扩展性
+- 跨 Tile 路由机制（需解决不同视野下感知误差不可比的问题）
 - 参考 spec 相关章节规划
 
 ## Phase 2 路线图
