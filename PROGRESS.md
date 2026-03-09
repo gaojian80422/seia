@@ -1,7 +1,7 @@
 # SEIA 项目进度
 
 ## 当前阶段
-**Phase 3 进行中**。Step 10（自主生长 + WTA 竞争专化 + MNIST 分类）完成。
+**Phase 3 进行中**。Step 11（多 Tile 空间协作）完成。
 
 ## 当前状态
 - Step 0-3（Phase 1）全部验证通过
@@ -12,10 +12,48 @@
 - Step 8（节点热身 + MNIST 持续生长）实验完成，核心发现已记录
 - Step 9（预测误差路由）验证通过：4/4 标准达成
 - Step 10（自主生长 + WTA 竞争）验证通过：4/4 标准达成
+- Step 11（多 Tile 空间协作）完成：3/4 标准达成（lateral 提升未达 10%）
 - 核心代码：`src/{config,data,node,fm,lateral,topology,bifurcation,freezing,vertical,mutation,operator_library,warmup,routing}.py`
-- 实验脚本：`experiments/{step0_1d_shift,step1_rule110,step2_game_of_life,step3_heat_diffusion,step4_reaction_diffusion,step5_mutation,step6_operator_library,step7_mnist,step8_mnist_growth,step9_routing,step10_autonomous_growth}.py`
-- 498 个测试通过（473 旧 + 25 新技术债务测试）
+- 实验脚本：`experiments/{step0_1d_shift,step1_rule110,step2_game_of_life,step3_heat_diffusion,step4_reaction_diffusion,step5_mutation,step6_operator_library,step7_mnist,step8_mnist_growth,step9_routing,step10_autonomous_growth,step11_multi_tile}.py`
+- 518 个测试通过（498 旧 + 20 新）
 - 上次更新：2026-03-09
+
+## Step 11 新增
+- `experiments/step11_multi_tile.py` — 多 Tile 空间协作实验（**新建**）
+  - MNIST 28×28 → 2×2 网格（每 Tile 14×14）
+  - Phase A: 隔离训练 / Phase B: 横向连接训练 / Phase C: 对比分析
+  - Detached 梯度隔离（局部学习原则严格实现）
+- `tests/test_step11.py` — 20 个测试（17 quick + 3 functional）
+- `devlog/step11-findings.md` — 实验发现
+
+## Step 11 关键发现
+
+### 空间分区有效降低压缩负担（P3 观察）
+4 Tile 独立训练（各 25:1 压缩）聚合达 70.5%，超过 Step 7 单节点全图（99:1）的 67.4%。分布式空间分区将 PI 压缩负担分摊到 4 个 Tile，每 Tile 压缩比从 99:1 降至 25:1，有效补偿了局部视野信息损失。
+
+### Lateral PI 交换对非重叠静态分类无效（P1 重要）
+连接训练 70.2% ≈ 隔离训练 70.5%，lateral 零提升。根因：(1) 非重叠 patch PI 跨区域相关性极低；(2) lateral 头学习非平稳目标（encoder 持续更新导致 PI 分布漂移），误差从 0.23 增长到 0.38；(3) detached 方案下 alpha 无梯度路径，固定在初始值 0.01。
+
+### Detached 梯度隔离是局部学习的正确实现（P0 关键）
+初版设计合并 tile+lateral loss，导致 lateral 误差推动 encoder 产生"可预测但低维"的 PI，准确率从 80% 暴跌到 46.8%。修复为 detached 方案后无退化。**局部学习 = 梯度图不跨节点连通**。
+
+### 核心模块零修改第九次验证（洞见九）
+node.py/lateral.py/config.py/data.py/fm.py/freezing.py 等全部零修改。空间分区在实验脚本层实现。
+
+详见 `devlog/step11-findings.md`。
+
+## Step 11 实验结果
+
+| 指标 | 值 |
+|------|------|
+| 空间分区 | 2×2 网格，每 Tile 14×14=196 像素 |
+| 压缩比 | 206:8 ≈ 25:1（vs Step 7 的 99:1） |
+| 隔离聚合准确率 | 70.5% |
+| 连接聚合准确率 | 70.2% |
+| Lateral 提升 | -0.3%（未达 ≥10% 目标） |
+| 单 Tile 独立准确率 | 45-49% |
+| 核心模块零修改 | 是（第 9 次） |
+| 测试总数 | 518（+20） |
 
 ## Step 10 新增
 - `experiments/step10_autonomous_growth.py` — 四阶段自主生长实验（**新建**）
@@ -310,12 +348,15 @@ Deepen 后误差升 270%，但最终降至基线的 44%（0.0135→0.0059）。
 - [x] **Phase 2 核心验证全部完成**（4 个 Step 验证标准达成，6 个技术债务遗留见"待解决问题"）
 - [x] Step 10 完成：自主生长 + WTA 竞争专化 + 473 测试通过（2026-03-09）
 - [x] 技术债务清理：#7（FM 余额 + C_spawn）+ #13（冻结/挑战自适应阈值）+ #15（FM 回退验证）+ 498 测试通过（2026-03-09）
+- [x] Step 11 完成：多 Tile 空间协作 + 518 测试通过（2026-03-09）
 
 ## 下一步：Phase 3 继续
 
-Phase 3 Step 8-10 完成。自主生长+WTA+路由全流程已验证（81.7%）。技术债务 #7/#13/#15 已清理。
-- 多 Tile 协作（空间结构化分裂与路由）
-- 参考 spec 相关章节规划下一步
+Step 11 验证了多 Tile 空间分区框架（70.5% 隔离聚合），但 lateral PI 交换对静态分类无效。
+下一步可考虑：
+- Step 10 WTA + Step 11 空间分区结合（每 Tile 内多节点 WTA 竞争）
+- 动态场景下的多 Tile lateral 验证（lateral 设计假设更匹配时序/空间动态数据）
+- 参考 spec 相关章节规划
 
 ## Phase 2 路线图
 
