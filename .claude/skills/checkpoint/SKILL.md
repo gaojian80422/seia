@@ -31,11 +31,6 @@ allowed-tools: Read, Write, Edit, Bash, Glob
 - 更新"待解决问题"（新增/已解决）
 - 确保"下一步行动"准确
 
-**MEMORY.md**（`/root/.claude/projects/-root-gaojian-working-seia/memory/MEMORY.md`）：
-- 更新项目状态（当前 Step、测试数量等）
-- 如有新的关键技术经验，添加到对应章节
-- 保持简洁，避免与 PROGRESS.md 重复
-
 ## 4. 自动触发方法论提炼
 
 运行检测脚本判断是否需要提炼：

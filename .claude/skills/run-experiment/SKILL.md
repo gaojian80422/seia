@@ -52,3 +52,7 @@ allowed-tools: Read, Bash, Write
 ## 实验后检查
 8. 检查新发现是否验证/挑战了 `devlog/methodology.md` 中的已有洞见
 9. 如果修改了核心模块，记录修改原因——这可能暗示架构改进方向
+
+## 收尾提示
+10. 实验完成后，提醒用户运行 `/checkpoint` 保存发现并更新进度
+11. 如果是独立调用（非 `/next-step` 流程内），明确提示："实验结果需要 `/checkpoint` 保存，否则发现可能丢失"

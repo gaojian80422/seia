@@ -64,17 +64,15 @@ allowed-tools: Read, Write, Edit, Bash, Glob, Grep, Agent, EnterPlanMode, ExitPl
 实验通过后，依次自动执行：
 
 1. **更新 PROGRESS.md**：刷新状态、结果、下一步计划
-2. **更新 CLAUDE.md**：如果阶段变化，更新"当前阶段"
-3. **更新 MEMORY.md**：刷新项目状态、添加新的关键技术经验
-4. **自动提交代码和文档**：
+2. **自动提交代码和文档**：
    - `git add` 所有代码和文档变更
    - 提交信息格式：`Step N 完成：<简要描述> + M 测试通过`
    - `git push`
-5. **执行 `/distill-insights`**（Step 完成 = 必然触发）：
+3. **执行 `/distill-insights`**（Step 完成 = 必然触发）：
    - 提炼方法论洞见 → 更新 methodology.md
    - **同步下游文档**（rules/*.md、PROGRESS.md 等，详见 distill-insights skill）
    - 自动提交并推送（distill-insights 内置）
-6. **汇报完成**：
+4. **汇报完成**：
    - 本 Step 的关键发现
    - 验证通过的标准
    - 同步更新了哪些文档

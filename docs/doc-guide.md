@@ -19,12 +19,29 @@ docs/
   doc-guide.md       ← 本文件：文档架构说明
   conversation_history.md ← 设计对话记录
 
+.claude/rules/       ← 操作规则与经验（怎么用 & 踩过什么坑）
+  architecture.md    ← 架构约束 + PI 压缩经验
+  freezing.md        ← 冻结/挑战操作规则 + 阈值经验
+  mutation.md        ← 变异原语约束 + μ 值经验
+  fm-metrics.md      ← FM 计算规则 + 数据域敏感度经验
+  predictive-coding.md ← 预测编码核心约束
+  observation-frame.md ← 观察帧接口 + 数据新鲜度经验
+  coding-style.md    ← 代码风格与命名约定
+  testing.md         ← 测试规则 + 成功标准 + 检查清单
+
 devlog/
   step0-findings.md  ← Step 0 实验发现与调试结论
   step1-findings.md  ← （未来）Step 1 实验发现
   ...
+  methodology.md     ← 方法论与哲学洞见提炼（跨 Step 高层经验）
   decision-*.md      ← （未来）跨 Step 的重要设计决策
 ```
+
+### .claude/rules/ 与 spec.md 的关系
+- **spec.md** 定义"是什么"：技术设计规格（单一事实源）
+- **rules/** 定义"怎么用"和"踩过什么坑"：操作约束 + 实验经验 + 洞见引用
+- rules 不重述 spec 内容，只引用 spec 章节号（如"详见 spec §8"）
+- 新经验写入 rules，设计变更写入 spec
 
 ## 各文档职责
 
