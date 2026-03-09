@@ -607,7 +607,7 @@ class ReactionDiffusionGenerator:
 
     参数 (F, k) 决定斑图类型（点状、条纹、迷宫、自复制）。
     用于 Step 4 验证非线性学习 + 纵向分裂。
-    详见 spec §15.2 阶段二 Step 4、phase2.md。
+    详见 spec §15.2 阶段二 Step 4。
     """
 
     # 参数组合预设（产生不同斑图类型）

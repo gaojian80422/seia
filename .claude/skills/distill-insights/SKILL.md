@@ -68,17 +68,18 @@ methodology.md 的洞见被多个文档引用，更新后必须同步。按以�
 
 | 文件 | 引用的洞见 | 检查内容 |
 |------|-----------|---------|
-| `.claude/rules/phase2.md` | 二、六、七、十 | 阈值迁移方案、PI 压缩决策树、数据新鲜度检测、知识继承 |
-| `.claude/rules/testing.md` | 二、四、七、九、十 | Step 开始前的检查清单（5 项） |
+| `.claude/rules/freezing.md` | 五、七 | 阈值自适应策略表、挑战触发经验 |
+| `.claude/rules/testing.md` | 二、四、七、九、十 | Step 开始前的检查清单（5 项）、成功标准状态 |
+| `.claude/rules/architecture.md` | 二 | PI 压缩效率决策树 |
 | `.claude/rules/fm-metrics.md` | 八 | FM 数据域敏感度策略 |
 
 **优先级 B（应该同步）**：
 
 | 文件 | 引用的洞见 | 检查内容 |
 |------|-----------|---------|
-| `.claude/rules/mutation.md` | 六 | μ 值适配指南 |
-| `.claude/rules/freezing.md` | 五、六 | 挑战触发经验、克隆+变异验证记录 |
-| `PROGRESS.md` | 七、十 | 待解决问题 #13、#14 的状态 |
+| `.claude/rules/mutation.md` | 六 | μ 值适配指南、跨域验证记录 |
+| `.claude/rules/observation-frame.md` | 十 | 数据新鲜度检测策略 |
+| `PROGRESS.md` | 七、十 | 待解决问题状态 |
 
 **优先级 C（酌情同步）**：
 

@@ -70,7 +70,7 @@ class VerticalChain:
 
     母体处理原始观察帧（obs_width=64），子代在 PI 空间工作（obs_width=pi_width=8）。
     支持多层深度：每个子代编码前一层的 PI 输出。
-    详见 spec §6（家族）、phase2.md 纵向分裂实现。
+    详见 spec §6（家族）、architecture.md 分裂章节。
     """
 
     def __init__(self, mother: SEIANode, config: SEIAConfig):
