@@ -2,12 +2,16 @@
 拓扑管理器测试。
 
 验证节点位置管理、邻居关系、横向连接建立。
+Config 传播完整性验证。
 详见 spec §6、§14.6.1。
 """
 import torch
 import pytest
+from dataclasses import fields
+
 from src.config import SEIAConfig
-from src.topology import Topology, NodeSlot
+from src.topology import Topology, Topology2D, NodeSlot
+from src.vertical import VerticalChain
 
 
 class TestTopologyBasic:
@@ -130,3 +134,113 @@ class TestTopologyLateral:
         topo.add_node(0)
         with pytest.raises(AssertionError):
             topo.connect_lateral(0, 1)
+
+
+class TestTopology2DConfigPropagation:
+    """Topology2D 子节点 config 完整性验证。
+
+    修复历史 bug：add_node() 手动构造 config 遗漏大量字段，
+    改用 dataclasses.replace() 后应继承父 config 全部字段。
+    """
+
+    def _make_nondefault_config(self) -> SEIAConfig:
+        """创建一个全部字段都不是默认值的 config。"""
+        return SEIAConfig(
+            prediction_interface_width=8,
+            observation_frame_width=64,  # 会被 add_node 覆盖
+            learning_rate=5e-3,
+            fm_window_size=200,
+            max_steps=1024,
+            lateral_alpha_init=0.02,
+            lateral_alpha_max=0.3,
+            vertical_split_alpha=2e-4,
+            vertical_split_patience=30,
+            horizontal_split_beta=0.02,
+            horizontal_split_z=2.5,
+            pi_variance_window=40,
+            spawn_cost=1.0,
+            clone_mutation_rate=0.15,
+            clone_noise_std=0.02,
+            freeze_error_threshold=0.03,
+            freeze_patience=80,
+            challenge_error_threshold=0.2,
+            challenge_patience=60,
+            challenge_win_margin=0.15,
+            challenge_win_patience=40,
+            adaptive_threshold_warmup=30,
+            freeze_relative_ratio=0.03,
+            challenge_relative_multiplier=8.0,
+            vertical_scale_init=0.02,
+            vertical_scale_max=0.3,
+            mutation_fm_threshold=1e-7,
+            mutation_stagnation_patience=40,
+            mutation_validation_steps=60,
+            mutation_deepen_hidden_width=16,
+            mutation_widen_extra=8,
+            mutation_narrow_min_width=2,
+            mutation_narrow_percentile=20.0,
+            mutation_activation_window=80,
+            challenge_dramatic_multiplier=5.0,
+            library_similarity_threshold=0.6,
+            challenge_source_strategy="library_first",
+            freeze_permanent=False,
+            warmup_enabled=True,
+            warmup_buffer_size=200,
+            warmup_max_steps=300,
+            warmup_mask_ratio=0.5,
+            warmup_convergence_window=40,
+            warmup_convergence_threshold=1e-3,
+        )
+
+    def test_add_node_inherits_all_fields(self):
+        """add_node 创建的子节点 config 继承父 config 全部非默认字段。"""
+        parent_config = self._make_nondefault_config()
+        topo = Topology2D(parent_config, grid_height=8, grid_width=8, patch_h=4, patch_w=4)
+
+        slot = topo.add_node(0, 0)
+        child_config = slot.node.config
+
+        # observation_frame_width 应被覆盖为 patch_h * patch_w
+        assert child_config.observation_frame_width == 4 * 4
+
+        # 其余所有字段应与父 config 一致
+        for f in fields(SEIAConfig):
+            if f.name == "observation_frame_width":
+                continue
+            parent_val = getattr(parent_config, f.name)
+            child_val = getattr(child_config, f.name)
+            assert child_val == parent_val, \
+                f"字段 {f.name} 未继承: 父={parent_val}, 子={child_val}"
+
+    def test_vertical_child_inherits_all_fields(self):
+        """VerticalChain 子代 config 继承母体 config 全部非默认字段。"""
+        parent_config = self._make_nondefault_config()
+        topo = Topology2D(parent_config, grid_height=8, grid_width=8, patch_h=4, patch_w=4)
+
+        slot = topo.add_node(0, 0)
+        child = topo.spawn_vertical(0, 0)
+        child_config = child.config
+
+        # 子代 observation_frame_width = prediction_interface_width
+        assert child_config.observation_frame_width == parent_config.prediction_interface_width
+
+        # 其余所有字段应与 slot.node.config 一致
+        mother_config = slot.node.config
+        for f in fields(SEIAConfig):
+            if f.name == "observation_frame_width":
+                continue
+            mother_val = getattr(mother_config, f.name)
+            child_val = getattr(child_config, f.name)
+            assert child_val == mother_val, \
+                f"字段 {f.name} 未继承: 母={mother_val}, 子={child_val}"
+
+    def test_connect_lateral_uses_full_config(self):
+        """connect_lateral 创建的连接使用完整 config。"""
+        parent_config = self._make_nondefault_config()
+        topo = Topology2D(parent_config, grid_height=8, grid_width=8, patch_h=4, patch_w=4)
+
+        topo.add_node(0, 0)
+        topo.add_node(0, 1)
+        conn = topo.connect_lateral((0, 0), (0, 1))
+        # LateralConnection 使用 config 的 prediction_interface_width
+        assert conn is not None

@@ -101,3 +101,26 @@ class SEIAConfig:
     warmup_mask_ratio: float = 0.3              # 输入随机 mask 比例（0~1）
     warmup_convergence_window: int = 30         # 收敛检测窗口
     warmup_convergence_threshold: float = 1e-4  # loss 变化率 < 此值视为收敛
+
+    def __post_init__(self):
+        """校验配置约束（frozen=True 的 dataclass 允许只读 __post_init__）。"""
+        assert self.prediction_interface_width > 0, \
+            f"prediction_interface_width 必须 > 0，got {self.prediction_interface_width}"
+        assert self.observation_frame_width >= self.prediction_interface_width, \
+            f"observation_frame_width ({self.observation_frame_width}) 必须 >= " \
+            f"prediction_interface_width ({self.prediction_interface_width})"
+        assert self.learning_rate > 0, \
+            f"learning_rate 必须 > 0，got {self.learning_rate}"
+        assert self.fm_window_size > 0, \
+            f"fm_window_size 必须 > 0，got {self.fm_window_size}"
+        assert self.freeze_patience >= 0, \
+            f"freeze_patience 必须 >= 0，got {self.freeze_patience}"
+        assert 0.0 <= self.warmup_mask_ratio <= 1.0, \
+            f"warmup_mask_ratio 必须在 [0, 1]，got {self.warmup_mask_ratio}"
+        assert self.challenge_dramatic_multiplier >= 1.0, \
+            f"challenge_dramatic_multiplier 必须 >= 1.0，got {self.challenge_dramatic_multiplier}"
+        assert self.challenge_source_strategy in ("error_ratio", "library_first", "clone_only"), \
+            f"challenge_source_strategy 必须是 error_ratio/library_first/clone_only，" \
+            f"got {self.challenge_source_strategy}"
+        assert self.warmup_convergence_window > 0, \
+            f"warmup_convergence_window 必须 > 0，got {self.warmup_convergence_window}"

@@ -5,6 +5,7 @@
 1D 拓扑用于 Step 0-1，2D 拓扑用于 Step 2+。
 详见 spec §6（家族）、§14.6.1（固定视野与不重叠切分）。
 """
+from dataclasses import replace
 from typing import Optional
 
 from src.config import SEIAConfig
@@ -225,24 +226,9 @@ class Topology2D:
         )
         assert pos not in self.slots, f"位置 {pos} 已有节点"
 
-        # 为 2D 视野创建适配的 config
+        # 继承父 config 全部字段，仅覆盖 observation_frame_width
         frame_width = self.patch_h * self.patch_w
-        node_config = SEIAConfig(
-            prediction_interface_width=self.config.prediction_interface_width,
-            observation_frame_width=frame_width,
-            learning_rate=self.config.learning_rate,
-            fm_window_size=self.config.fm_window_size,
-            lateral_alpha_init=self.config.lateral_alpha_init,
-            lateral_alpha_max=self.config.lateral_alpha_max,
-            freeze_error_threshold=self.config.freeze_error_threshold,
-            freeze_patience=self.config.freeze_patience,
-            challenge_error_threshold=self.config.challenge_error_threshold,
-            challenge_patience=self.config.challenge_patience,
-            challenge_win_margin=self.config.challenge_win_margin,
-            challenge_win_patience=self.config.challenge_win_patience,
-            clone_mutation_rate=self.config.clone_mutation_rate,
-            clone_noise_std=self.config.clone_noise_std,
-        )
+        node_config = replace(self.config, observation_frame_width=frame_width)
 
         node = SEIANode(node_config)
         fm_tracker = FMTracker(window_size=self.config.fm_window_size)
@@ -293,13 +279,8 @@ class Topology2D:
         if key in self.connections:
             return self.connections[key]
 
-        # 使用节点的 config（含正确的 observation_frame_width）
-        conn_config = SEIAConfig(
-            prediction_interface_width=self.config.prediction_interface_width,
-            lateral_alpha_init=self.config.lateral_alpha_init,
-            lateral_alpha_max=self.config.lateral_alpha_max,
-        )
-        conn = LateralConnection(conn_config)
+        # 继承父 config 全部字段
+        conn = LateralConnection(self.config)
         self.connections[key] = conn
         return conn
 

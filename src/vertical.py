@@ -5,6 +5,8 @@
 类比 lateral.py（横向连接），但方向是纵向（同 Tile，加深）。
 详见 spec §4.1.1（纵向分裂触发）、§5.1（纵向连接）、§6（家族）。
 """
+from dataclasses import replace
+
 import torch
 import torch.nn as nn
 
@@ -87,31 +89,9 @@ class VerticalChain:
         self.child_bifurcation_triggers: list[BifurcationTrigger] = []
 
     def _make_child_config(self) -> SEIAConfig:
-        """创建子代配置：obs_width = pi_width。"""
+        """创建子代配置：obs_width = pi_width，其余继承母体。"""
         pi_width = self.config.prediction_interface_width
-        return SEIAConfig(
-            prediction_interface_width=pi_width,
-            observation_frame_width=pi_width,  # 子代在 PI 空间工作
-            learning_rate=self.config.learning_rate,
-            fm_window_size=self.config.fm_window_size,
-            vertical_split_alpha=self.config.vertical_split_alpha,
-            vertical_split_patience=self.config.vertical_split_patience,
-            horizontal_split_beta=self.config.horizontal_split_beta,
-            pi_variance_window=self.config.pi_variance_window,
-            freeze_error_threshold=self.config.freeze_error_threshold,
-            freeze_patience=self.config.freeze_patience,
-            challenge_error_threshold=self.config.challenge_error_threshold,
-            challenge_patience=self.config.challenge_patience,
-            challenge_win_margin=self.config.challenge_win_margin,
-            challenge_win_patience=self.config.challenge_win_patience,
-            clone_mutation_rate=self.config.clone_mutation_rate,
-            clone_noise_std=self.config.clone_noise_std,
-            vertical_scale_init=self.config.vertical_scale_init,
-            vertical_scale_max=self.config.vertical_scale_max,
-            adaptive_threshold_warmup=self.config.adaptive_threshold_warmup,
-            freeze_relative_ratio=self.config.freeze_relative_ratio,
-            challenge_relative_multiplier=self.config.challenge_relative_multiplier,
-        )
+        return replace(self.config, observation_frame_width=pi_width)
 
     def add_child(self) -> SEIANode:
         """添加一个新的子代节点。
