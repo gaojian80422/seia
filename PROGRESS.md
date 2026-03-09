@@ -14,7 +14,7 @@
 - Step 10（自主生长 + WTA 竞争）验证通过：4/4 标准达成
 - 核心代码：`src/{config,data,node,fm,lateral,topology,bifurcation,freezing,vertical,mutation,operator_library,warmup,routing}.py`
 - 实验脚本：`experiments/{step0_1d_shift,step1_rule110,step2_game_of_life,step3_heat_diffusion,step4_reaction_diffusion,step5_mutation,step6_operator_library,step7_mnist,step8_mnist_growth,step9_routing,step10_autonomous_growth}.py`
-- 473 个测试通过（424 旧 + 18 新 Step 10 + 31 其他）
+- 498 个测试通过（473 旧 + 25 新技术债务测试）
 - 上次更新：2026-03-09
 
 ## Step 10 新增
@@ -278,23 +278,18 @@ Deepen 后误差升 270%，但最终降至基线的 44%（0.0135→0.0059）。
 
 ### 技术债务（Phase 2 遗留，均非 P0 阻塞，Phase 2 核心验证标准已全部达成）
 
-#### #7 生成代价 C_spawn（P2，spec §4.4）
-**现状**：config.py 中 `spawn_cost=0.0`，**从未在任何代码中使用**。分裂（topology.spawn_vertical 等）无条件执行，无 FM 余额检查。FM 系统缺少余额账户、冬眠机制等配套逻辑。
-**影响**：无成本约束导致无法验证"计划生育"机制。当前实验中分裂由误差平台/PI 方差触发，与 spawn_cost 独立，因此不影响已有结论。
-**行动**：需实现 FM 余额账户 + 分裂前成本检查。多 Tile 场景（Phase 3 后续）前应启用，否则有拓扑爆炸风险。
+#### #7 生成代价 C_spawn（~~P2~~→**已完成**，spec §4.4）
+**已实现**：FM 余额账户（`FMTracker.fm_balance`/`try_spend`/`add_credit`）+ 分裂前可选成本检查（`topology.add_node_from_parent(parent_fm_tracker=)` / `spawn_vertical(fm_tracker=)`）。`spawn_cost=0.0` 向后兼容（0=不检查），`initial_fm_balance=0.0` 控制子代初始信用。8 个新测试。
 
-#### #13 阈值自适应机制（P2，洞见七）
-**现状**：**部分完成**。横向分裂自适应（bifurcation.py）已实现。但 freezing.py **完全未实现**冻结/挑战的自适应逻辑——config 中 `freeze_relative_ratio` 和 `challenge_relative_multiplier` 参数存在但从未被读取。所有 Step 的冻结/挑战实际使用硬编码绝对值。Step 4 实验脚本中有手工计算但结果仅打印、未传入 FreezingTracker。
-**影响**：每个新 Step 仍需手工校准 `freeze_error_threshold`。目前各 Step 通过手工调参正常工作。
-**行动**：在 freezing.py 中实现 warmup 误差收集 + 自适应阈值切换。
+#### #13 阈值自适应机制（~~P2~~→**已完成**，洞见七）
+**已实现**：`freezing.py` 冻结阈值自适应（warmup 期收集误差均值 × `freeze_relative_ratio`）+ 挑战阈值自适应（`frozen_snapshot_error × challenge_relative_multiplier`）。warmup 期间使用绝对值 fallback，与 `bifurcation.py` 模式一致。6 个新测试。
 
 #### #14 数据新鲜度指标（P3，洞见十）
 **现状**：Step 4 实验脚本中有监控代码（`data_variances` + `freshness_reset` 事件），但检测后**不执行实际 reset**。Step 5-9 实验无该监控。核心模块无实现。
 **行动**：待需要时在实验脚本层完善检测→重置链。
 
-#### #15 FM 回退验证（P2，Step 5 发现）
-**现状**：mutation.py 中 snapshot/rollback/FM 判定机制**代码完整**且有单元测试。但 Step 5 实验在 Gray-Scott（非 PI 瓶颈）上运行，三次变异均被接受，**回退路径未被实际触发**。
-**行动**：需在 PI 瓶颈场景（MNIST 加宽、GoL 大网格）上补充验证，确认回退路径正常工作。
+#### #15 FM 回退验证（~~P2~~→**已完成**，Step 5 发现）
+**已验证**：PI 瓶颈场景（794→8→794）下 snapshot/rollback 完整性（输出+参数完全恢复）+ Deepen encoder/decoder 后 FM ≤ 0（符合预期——PI 瓶颈限制信息量，加深无法突破）。4 个新测试。
 
 #### #16 特征身份码跨源可比性（P3，Step 6 发现）
 **现状**：问题已诊断（PI 编码跨源余弦相似度为负），docstring 已标注约束。Step 9 验证了替代方案：**感知区域预测误差**作为跨节点比较度量（洞见十八），准确率 77.6%。
@@ -314,12 +309,12 @@ Deepen 后误差升 270%，但最终降至基线的 44%（0.0135→0.0059）。
 - [x] Step 7 完成：MNIST 语义区域 + 掩码推理分类 + 384 测试通过（2026-03-09）
 - [x] **Phase 2 核心验证全部完成**（4 个 Step 验证标准达成，6 个技术债务遗留见"待解决问题"）
 - [x] Step 10 完成：自主生长 + WTA 竞争专化 + 473 测试通过（2026-03-09）
+- [x] 技术债务清理：#7（FM 余额 + C_spawn）+ #13（冻结/挑战自适应阈值）+ #15（FM 回退验证）+ 498 测试通过（2026-03-09）
 
 ## 下一步：Phase 3 继续
 
-Phase 3 Step 8-10 完成。自主生长+WTA+路由全流程已验证（81.7%）。
+Phase 3 Step 8-10 完成。自主生长+WTA+路由全流程已验证（81.7%）。技术债务 #7/#13/#15 已清理。
 - 多 Tile 协作（空间结构化分裂与路由）
-- **技术债务清理**：#7（C_spawn）和 #13（阈值自适应）应在多 Tile 场景前解决
 - 参考 spec 相关章节规划下一步
 
 ## Phase 2 路线图

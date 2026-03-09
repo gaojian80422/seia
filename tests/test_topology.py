@@ -136,6 +136,96 @@ class TestTopologyLateral:
             topo.connect_lateral(0, 1)
 
 
+class TestSpawnCost:
+    """FM 余额 + 分裂成本验证（技术债务 #7，详见 spec §4.4）。"""
+
+    def test_no_fm_param_unchanged(self):
+        """不传 parent_fm_tracker 时行为完全不变。"""
+        config = SEIAConfig(observation_frame_width=8, spawn_cost=5.0)
+        topo = Topology(config, total_width=32)
+        parent_slot = topo.add_node(1)
+        child_slot = topo.add_node_from_parent(2, parent_slot.node)
+        assert child_slot is not None
+        assert topo.node_count == 2
+
+    def test_spawn_cost_zero_no_block(self):
+        """spawn_cost=0 时即使传入 fm_tracker 也不阻塞。"""
+        from src.fm import FMTracker
+        config = SEIAConfig(observation_frame_width=8, spawn_cost=0.0)
+        topo = Topology(config, total_width=32)
+        parent_slot = topo.add_node(1)
+        fm = FMTracker(window_size=10, initial_balance=0.0)
+        child_slot = topo.add_node_from_parent(2, parent_slot.node, parent_fm_tracker=fm)
+        assert child_slot is not None
+
+    def test_insufficient_balance_rejected(self):
+        """余额不足时分裂被拒绝。"""
+        from src.fm import FMTracker
+        config = SEIAConfig(observation_frame_width=8, spawn_cost=10.0)
+        topo = Topology(config, total_width=32)
+        parent_slot = topo.add_node(1)
+        fm = FMTracker(window_size=10, initial_balance=5.0)
+        child_slot = topo.add_node_from_parent(2, parent_slot.node, parent_fm_tracker=fm)
+        assert child_slot is None
+        assert topo.node_count == 1
+        assert abs(fm.fm_balance - 5.0) < 1e-12  # 余额未被扣除
+
+    def test_sufficient_balance_deducted(self):
+        """余额充足时扣除成功。"""
+        from src.fm import FMTracker
+        config = SEIAConfig(observation_frame_width=8, spawn_cost=3.0)
+        topo = Topology(config, total_width=32)
+        parent_slot = topo.add_node(1)
+        fm = FMTracker(window_size=10, initial_balance=10.0)
+        child_slot = topo.add_node_from_parent(2, parent_slot.node, parent_fm_tracker=fm)
+        assert child_slot is not None
+        assert abs(fm.fm_balance - 7.0) < 1e-12
+
+    def test_child_initial_balance(self):
+        """子代获得 initial_fm_balance 信用。"""
+        from src.fm import FMTracker
+        config = SEIAConfig(observation_frame_width=8, initial_fm_balance=2.0)
+        topo = Topology(config, total_width=32)
+        parent_slot = topo.add_node(1)
+        child_slot = topo.add_node_from_parent(2, parent_slot.node)
+        assert abs(child_slot.fm_tracker.fm_balance - 2.0) < 1e-12
+
+    def test_vertical_spawn_cost(self):
+        """纵向分裂的 FM 成本检查。"""
+        from src.fm import FMTracker
+        config = SEIAConfig(spawn_cost=5.0)
+        topo = Topology2D(config, grid_height=8, grid_width=8, patch_h=4, patch_w=4)
+        topo.add_node(0, 0)
+
+        # 余额不足
+        fm = FMTracker(window_size=10, initial_balance=3.0)
+        child = topo.spawn_vertical(0, 0, fm_tracker=fm)
+        assert child is None
+        assert abs(fm.fm_balance - 3.0) < 1e-12
+
+        # 余额充足
+        fm2 = FMTracker(window_size=10, initial_balance=10.0)
+        child2 = topo.spawn_vertical(0, 0, fm_tracker=fm2)
+        assert child2 is not None
+        assert abs(fm2.fm_balance - 5.0) < 1e-12
+
+    def test_2d_spawn_cost(self):
+        """2D 拓扑横向分裂的 FM 成本检查。"""
+        from src.fm import FMTracker
+        config = SEIAConfig(spawn_cost=4.0)
+        topo = Topology2D(config, grid_height=8, grid_width=8, patch_h=4, patch_w=4)
+        parent_slot = topo.add_node(0, 0)
+
+        fm = FMTracker(window_size=10, initial_balance=2.0)
+        child = topo.add_node_from_parent(0, 1, parent_slot.node, parent_fm_tracker=fm)
+        assert child is None
+
+        fm2 = FMTracker(window_size=10, initial_balance=6.0)
+        child2 = topo.add_node_from_parent(0, 1, parent_slot.node, parent_fm_tracker=fm2)
+        assert child2 is not None
+        assert abs(fm2.fm_balance - 2.0) < 1e-12
+
+
 class TestTopology2DConfigPropagation:
     """Topology2D 子节点 config 完整性验证。
 

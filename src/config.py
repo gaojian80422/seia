@@ -42,7 +42,8 @@ class SEIAConfig:
     pi_variance_window: int = 50  # PI 方差滑动窗口大小
 
     # 分裂成本（详见 spec §4.4，Phase 1 预设）
-    spawn_cost: float = 0.0  # Phase 1 简化：暂不扣除 FM
+    spawn_cost: float = 0.0  # Phase 1 简化：暂不扣除 FM（0=不检查成本）
+    initial_fm_balance: float = 0.0  # 子代初始 FM 信用额度（0=不给初始信用）
 
     # 克隆变异参数（详见 spec §7.7）
     clone_mutation_rate: float = 0.1  # μ ≈ 0.1

@@ -517,3 +517,106 @@ class TestPermanentFreeze:
         for _ in range(10):
             tracker.record_step(0.01)
         assert tracker.should_freeze()
+
+
+class TestAdaptiveThresholds:
+    """冻结/挑战自适应阈值测试（技术债务 #13，洞见七）。"""
+
+    def test_warmup_uses_absolute_fallback(self):
+        """warmup 期间使用绝对值 fallback。"""
+        config = SEIAConfig(
+            adaptive_threshold_warmup=50,
+            freeze_error_threshold=0.05,
+            freeze_patience=5,
+        )
+        tracker = FreezingTracker(config)
+        # warmup 期间（< 50 步），阈值应为绝对值 0.05
+        assert tracker._get_freeze_threshold() == 0.05
+        # 送入 10 步 warmup 数据
+        for _ in range(10):
+            tracker.record_step(0.5)
+        # 还在 warmup 期，仍用绝对值
+        assert tracker._adaptive_freeze_threshold is None
+        assert tracker._get_freeze_threshold() == 0.05
+
+    def test_adaptive_threshold_computed_after_warmup(self):
+        """warmup 完成后自适应值正确计算。"""
+        config = SEIAConfig(
+            adaptive_threshold_warmup=10,
+            freeze_relative_ratio=0.1,
+            freeze_error_threshold=999.0,  # 绝对值故意设大以区分
+            freeze_patience=100,
+        )
+        tracker = FreezingTracker(config)
+        # 送入 10 步均匀误差 = 1.0
+        for _ in range(10):
+            tracker.record_step(1.0)
+        # 自适应阈值 = mean(1.0) * 0.1 = 0.1
+        assert tracker._adaptive_freeze_threshold is not None
+        assert abs(tracker._adaptive_freeze_threshold - 0.1) < 1e-10
+        assert abs(tracker._get_freeze_threshold() - 0.1) < 1e-10
+
+    def test_adaptive_freeze_triggers_correctly(self):
+        """自适应阈值下冻结触发正确。"""
+        config = SEIAConfig(
+            adaptive_threshold_warmup=5,
+            freeze_relative_ratio=0.1,
+            freeze_error_threshold=999.0,
+            freeze_patience=3,
+        )
+        tracker = FreezingTracker(config)
+        # warmup: 5 步 error=2.0 → 自适应阈值 = 2.0 * 0.1 = 0.2
+        for _ in range(5):
+            tracker.record_step(2.0)
+        assert not tracker.should_freeze()
+        # 3 步 error=0.1 < 0.2 → 触发冻结
+        for _ in range(3):
+            tracker.record_step(0.1)
+        assert tracker.should_freeze()
+
+    def test_challenge_threshold_uses_snapshot(self):
+        """挑战阈值使用 frozen_snapshot_error × multiplier。"""
+        config = SEIAConfig(
+            freeze_permanent=False,
+            challenge_relative_multiplier=10.0,
+            challenge_error_threshold=999.0,  # 绝对值故意设大
+            challenge_patience=3,
+        )
+        node = SEIANode(config)
+        tracker = FreezingTracker(config)
+        tracker.freeze(node, torch.randn(config.prediction_interface_width),
+                       frozen_error=0.05)
+        # 挑战阈值 = 0.05 * 10.0 = 0.5
+        assert abs(tracker._get_challenge_threshold() - 0.5) < 1e-10
+        # error=0.6 > 0.5 → 触发
+        for _ in range(3):
+            tracker.record_step(0.6)
+        assert tracker.should_challenge()
+
+    def test_challenge_threshold_fallback_no_snapshot(self):
+        """无 frozen_snapshot_error 时使用绝对值 fallback。"""
+        config = SEIAConfig(
+            freeze_permanent=False,
+            challenge_error_threshold=0.15,
+            challenge_patience=3,
+        )
+        node = SEIANode(config)
+        tracker = FreezingTracker(config)
+        # 冻结时不传 frozen_error（默认 0.0）
+        tracker.freeze(node, torch.randn(config.prediction_interface_width))
+        # 无有效 snapshot → fallback 到 0.15
+        assert tracker._get_challenge_threshold() == 0.15
+
+    def test_backward_compatibility(self):
+        """默认配置下行为与修改前一致（向后兼容）。"""
+        config = SEIAConfig(
+            freeze_error_threshold=0.05,
+            freeze_patience=10,
+            adaptive_threshold_warmup=50,
+        )
+        tracker = FreezingTracker(config)
+        # 只送 10 步（不够 warmup），应使用绝对值
+        for _ in range(10):
+            tracker.record_step(0.01)
+        assert tracker.should_freeze()
+        assert tracker._adaptive_freeze_threshold is None

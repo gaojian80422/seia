@@ -9,6 +9,7 @@
 """
 from __future__ import annotations
 
+import statistics
 import torch
 from collections import deque
 from enum import Enum, auto
@@ -57,6 +58,10 @@ class FreezingTracker:
         # 挑战者来源记录（"clone_mutate" 或 "library:op_XXXX"）
         self.challenger_source: str | None = None
 
+        # 冻结阈值自适应（洞见七，跟随 bifurcation.py 模式）
+        self._freeze_error_warmup: list[float] = []
+        self._adaptive_freeze_threshold: float | None = None
+
     def record_step(self, prediction_error: float) -> None:
         """记录每步预测误差，更新内部计数器。
 
@@ -64,22 +69,59 @@ class FreezingTracker:
             prediction_error: 当前步预测误差
         """
         if self.state == NodeState.ACTIVE:
+            self._update_adaptive_freeze_threshold(prediction_error)
             self._check_freeze_condition(prediction_error)
         elif self.state == NodeState.FROZEN:
             # 彻底冻结模式：跳过挑战检测，参数永久只读
             if not self.config.freeze_permanent:
                 self._check_challenge_condition(prediction_error)
 
+    def _update_adaptive_freeze_threshold(self, error: float) -> None:
+        """每步收集误差 warmup 数据，warmup 完成后计算自适应冻结阈值。
+
+        跟随 bifurcation.py 的自适应模式（洞见七）。
+        """
+        if self._adaptive_freeze_threshold is not None:
+            return  # 已计算完毕
+        warmup_n = self.config.adaptive_threshold_warmup
+        if len(self._freeze_error_warmup) < warmup_n:
+            self._freeze_error_warmup.append(error)
+            if len(self._freeze_error_warmup) >= warmup_n:
+                mean_e = statistics.mean(self._freeze_error_warmup)
+                self._adaptive_freeze_threshold = (
+                    mean_e * self.config.freeze_relative_ratio
+                )
+
+    def _get_freeze_threshold(self) -> float:
+        """获取冻结阈值（洞见七）。
+
+        warmup 完成前使用绝对值 fallback，完成后使用自适应阈值。
+        """
+        if self._adaptive_freeze_threshold is not None:
+            return self._adaptive_freeze_threshold
+        return self.config.freeze_error_threshold
+
+    def _get_challenge_threshold(self) -> float:
+        """获取挑战阈值（洞见七）。
+
+        有 frozen_snapshot_error 时使用 snapshot × multiplier，否则用绝对值 fallback。
+        """
+        if (self.frozen_snapshot_error is not None
+                and self.frozen_snapshot_error > 0):
+            return (self.frozen_snapshot_error
+                    * self.config.challenge_relative_multiplier)
+        return self.config.challenge_error_threshold
+
     def _check_freeze_condition(self, error: float) -> None:
         """活跃节点：检查是否满足冻结条件。"""
-        if error < self.config.freeze_error_threshold:
+        if error < self._get_freeze_threshold():
             self._low_error_count += 1
         else:
             self._low_error_count = 0
 
     def _check_challenge_condition(self, error: float) -> None:
         """冻结节点：检查是否满足挑战触发条件。"""
-        if error > self.config.challenge_error_threshold:
+        if error > self._get_challenge_threshold():
             self._high_error_count += 1
         else:
             self._high_error_count = 0

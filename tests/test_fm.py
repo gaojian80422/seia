@@ -98,6 +98,60 @@ class TestFMKnownValues:
         assert abs(tracker.fm_history[-1] - 4e-5) < 1e-10
 
 
+class TestFMBalance:
+    """FM 余额机制测试（技术债务 #7，详见 spec §4.4）。"""
+
+    def test_initial_balance_default_zero(self):
+        """默认初始余额为 0。"""
+        tracker = FMTracker(window_size=10)
+        assert tracker.fm_balance == 0.0
+
+    def test_initial_balance_custom(self):
+        """自定义初始余额。"""
+        tracker = FMTracker(window_size=10, initial_balance=5.0)
+        assert tracker.fm_balance == 5.0
+
+    def test_balance_accumulates_on_record(self):
+        """record_step 自动累积 FM 值到余额。"""
+        tracker = FMTracker(window_size=10)
+        tracker.record_step(1.0, 100, 50)  # FM=0（第一步）
+        assert tracker.fm_balance == 0.0
+        tracker.record_step(0.5, 100, 50)  # FM>0（误差下降）
+        assert tracker.fm_balance > 0.0
+
+    def test_balance_known_value(self):
+        """已知值验证余额累积。"""
+        tracker = FMTracker(window_size=10)
+        tracker.record_step(1.0, 100, 50)  # FM=0
+        fm1 = tracker.record_step(0.5, 100, 50)  # FM=1e-4
+        fm2 = tracker.record_step(0.3, 100, 50)  # FM=(1.0-0.3)/5000=1.4e-4
+        assert abs(tracker.fm_balance - (fm1 + fm2)) < 1e-12
+
+    def test_try_spend_success(self):
+        """余额充足时扣除成功。"""
+        tracker = FMTracker(window_size=10, initial_balance=10.0)
+        assert tracker.try_spend(3.0) is True
+        assert abs(tracker.fm_balance - 7.0) < 1e-12
+
+    def test_try_spend_failure(self):
+        """余额不足时扣除失败，余额不变。"""
+        tracker = FMTracker(window_size=10, initial_balance=2.0)
+        assert tracker.try_spend(5.0) is False
+        assert abs(tracker.fm_balance - 2.0) < 1e-12
+
+    def test_try_spend_exact(self):
+        """余额恰好等于成本时扣除成功。"""
+        tracker = FMTracker(window_size=10, initial_balance=5.0)
+        assert tracker.try_spend(5.0) is True
+        assert abs(tracker.fm_balance) < 1e-12
+
+    def test_add_credit(self):
+        """add_credit 直接增加余额。"""
+        tracker = FMTracker(window_size=10, initial_balance=1.0)
+        tracker.add_credit(3.5)
+        assert abs(tracker.fm_balance - 4.5) < 1e-12
+
+
 class TestFMTrackerProperties:
     def test_latest_fm(self):
         """latest_fm 返回最近值"""

@@ -16,14 +16,16 @@ class FMTracker:
     Phase 1: E_i ≈ param_count × activation_count（能量代理退化版）
     """
 
-    def __init__(self, window_size: int = 100):
+    def __init__(self, window_size: int = 100, initial_balance: float = 0.0):
         """
         Args:
             window_size: FM 计算的时间窗口大小（PROGRESS.md #4，初始值 100）
+            initial_balance: FM 余额初始值（用于子代初始信用，详见 spec §4.4）
         """
         self.window_size = window_size
         self.error_history: List[float] = []
         self.fm_history: List[float] = []
+        self.fm_balance: float = initial_balance
 
     def record_step(
         self, prediction_error: float, param_count: int, activation_count: int
@@ -67,6 +69,7 @@ class FMTracker:
 
         fm_value = delta_accuracy / energy
         self.fm_history.append(fm_value)
+        self.fm_balance += fm_value
         return fm_value
 
     @property
@@ -75,6 +78,30 @@ class FMTracker:
         if not self.fm_history:
             return 0.0
         return self.fm_history[-1]
+
+    def try_spend(self, cost: float) -> bool:
+        """尝试花费 FM 余额（详见 spec §4.4 生成代价）。
+
+        余额足够则扣除并返回 True，否则不扣除返回 False。
+
+        Args:
+            cost: 要花费的 FM 值
+
+        Returns:
+            成功扣除返回 True，余额不足返回 False
+        """
+        if self.fm_balance >= cost:
+            self.fm_balance -= cost
+            return True
+        return False
+
+    def add_credit(self, amount: float) -> None:
+        """直接增加 FM 余额（用于子代初始信用等场景）。
+
+        Args:
+            amount: 增加的 FM 值
+        """
+        self.fm_balance += amount
 
     @property
     def latest_error(self) -> float:

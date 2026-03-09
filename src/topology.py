@@ -76,7 +76,12 @@ class Topology:
         self.slots[position] = slot
         return slot
 
-    def add_node_from_parent(self, position: int, parent: SEIANode) -> NodeSlot:
+    def add_node_from_parent(
+        self,
+        position: int,
+        parent: SEIANode,
+        parent_fm_tracker: FMTracker | None = None,
+    ) -> NodeSlot | None:
         """从母体克隆+变异创建子代节点（详见 mutation rules）。
 
         W_child = W_parent × (1 - μ) + N(0, σ²) × μ
@@ -84,11 +89,17 @@ class Topology:
         Args:
             position: 子代位置
             parent: 母体节点
+            parent_fm_tracker: 可选母体 FM 追踪器，传入且 spawn_cost>0 时检查余额
 
         Returns:
-            创建的 NodeSlot
+            创建的 NodeSlot，余额不足时返回 None
         """
         import torch
+
+        # 可选 FM 成本检查（详见 spec §4.4）
+        if parent_fm_tracker is not None and self.config.spawn_cost > 0:
+            if not parent_fm_tracker.try_spend(self.config.spawn_cost):
+                return None
 
         slot = self.add_node(position)
         child = slot.node
@@ -104,6 +115,10 @@ class Topology:
             for param in module.parameters():
                 noise = torch.randn_like(param.data) * sigma
                 param.data = param.data * (1 - mu) + noise * mu
+
+        # 子代初始信用
+        if self.config.initial_fm_balance > 0:
+            slot.fm_tracker.fm_balance = self.config.initial_fm_balance
 
         return slot
 
@@ -243,10 +258,29 @@ class Topology2D:
         return slot
 
     def add_node_from_parent(
-        self, row: int, col: int, parent: SEIANode
-    ) -> NodeSlot2D:
-        """从母体克隆+变异创建子代节点。"""
+        self,
+        row: int,
+        col: int,
+        parent: SEIANode,
+        parent_fm_tracker: FMTracker | None = None,
+    ) -> NodeSlot2D | None:
+        """从母体克隆+变异创建子代节点。
+
+        Args:
+            row: 子代行索引
+            col: 子代列索引
+            parent: 母体节点
+            parent_fm_tracker: 可选母体 FM 追踪器，传入且 spawn_cost>0 时检查余额
+
+        Returns:
+            创建的 NodeSlot2D，余额不足时返回 None
+        """
         import torch
+
+        # 可选 FM 成本检查（详见 spec §4.4）
+        if parent_fm_tracker is not None and self.config.spawn_cost > 0:
+            if not parent_fm_tracker.try_spend(self.config.spawn_cost):
+                return None
 
         slot = self.add_node(row, col)
         child = slot.node
@@ -260,6 +294,10 @@ class Topology2D:
             for param in module.parameters():
                 noise = torch.randn_like(param.data) * sigma
                 param.data = param.data * (1 - mu) + noise * mu
+
+        # 子代初始信用
+        if self.config.initial_fm_balance > 0:
+            slot.fm_tracker.fm_balance = self.config.initial_fm_balance
 
         return slot
 
@@ -314,7 +352,12 @@ class Topology2D:
                 candidates.append((nr, nc))
         return candidates
 
-    def spawn_vertical(self, row: int, col: int) -> SEIANode:
+    def spawn_vertical(
+        self,
+        row: int,
+        col: int,
+        fm_tracker: FMTracker | None = None,
+    ) -> SEIANode | None:
         """在指定位置触发纵向分裂，添加一个子代到纵向链。
 
         首次调用时创建 VerticalChain。
@@ -323,13 +366,19 @@ class Topology2D:
         Args:
             row: 节点行索引
             col: 节点列索引
+            fm_tracker: 可选 FM 追踪器，传入且 spawn_cost>0 时检查余额
 
         Returns:
-            child: 新创建的子代节点
+            child: 新创建的子代节点，余额不足时返回 None
         """
         pos = (row, col)
         assert pos in self.slots, f"位置 {pos} 无节点"
         slot = self.slots[pos]
+
+        # 可选 FM 成本检查（详见 spec §4.4）
+        if fm_tracker is not None and self.config.spawn_cost > 0:
+            if not fm_tracker.try_spend(self.config.spawn_cost):
+                return None
 
         if slot.vertical_chain is None:
             slot.vertical_chain = VerticalChain(

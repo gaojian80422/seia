@@ -36,6 +36,7 @@ def make_config(**overrides) -> SEIAConfig:
         challenge_win_patience=15,
         challenge_dramatic_multiplier=3.0,
         library_similarity_threshold=0.5,
+        adaptive_threshold_warmup=99999,  # 禁用自适应，使用绝对值（测试显式指定阈值）
     )
     defaults.update(overrides)
     return SEIAConfig(**defaults)
@@ -487,10 +488,9 @@ class TestGoLIntegration:
         """环境切换触发挑战，验证来源选择。"""
         config = make_config(
             freeze_permanent=False,
-            freeze_error_threshold=0.2,
             freeze_patience=10,
-            challenge_error_threshold=0.2,
             challenge_patience=5,
+            challenge_relative_multiplier=2.0,  # 自适应：frozen_error*2
             challenge_dramatic_multiplier=3.0,
             library_similarity_threshold=0.0,
         )
@@ -527,8 +527,10 @@ class TestGoLIntegration:
 
         assert op_id is not None, "Phase A: 未冻结"
 
-        # Phase B: 切换规则触发挑战
+        # Phase B: 切换规则 + 重置数据，确保误差跳升
+        # GoL 稳态对规则变化不敏感（PROGRESS.md），需重置数据驱动漂移
         data_gen.set_rule("B36/S23")
+        data_gen.reset(seed=99)
 
         challenged = False
         for step in range(200):
