@@ -407,3 +407,198 @@ class TestOperatorInstantiate:
         pred = restored.forward(x)
         err = restored.compute_prediction_error(pred, torch.randn(OBS_WIDTH))
         restored.local_update(err)
+
+
+# ====== P4：SUPERSEDED 检索与复活 ======
+
+class TestRetrieveIncludeSuperseded:
+    """retrieve(include_superseded=True) 行为验证。"""
+
+    def test_include_superseded_returns_superseded(self):
+        """include_superseded=True 返回 SUPERSEDED 算子。"""
+        lib = OperatorLibrary()
+        node = make_node()
+        fic = torch.tensor([1.0, 0, 0, 0, 0, 0, 0, 0])
+        op_id = lib.register(node, fic)
+        lib.mark_superseded(op_id)
+
+        query = torch.tensor([1.0, 0, 0, 0, 0, 0, 0, 0])
+        # 默认不返回
+        assert lib.retrieve(query, top_k=1) == []
+        # include_superseded 返回
+        results = lib.retrieve(query, top_k=1, include_superseded=True)
+        assert len(results) == 1
+        assert results[0][0] == op_id
+
+    def test_superseded_penalty_applied(self):
+        """SUPERSEDED 算子相似度被惩罚。"""
+        lib = OperatorLibrary()
+        node = make_node()
+        fic = torch.tensor([1.0, 0, 0, 0, 0, 0, 0, 0])
+        op_id = lib.register(node, fic)
+        lib.mark_superseded(op_id)
+
+        query = torch.tensor([1.0, 0, 0, 0, 0, 0, 0, 0])
+        results = lib.retrieve(
+            query, top_k=1, include_superseded=True, superseded_penalty=0.8
+        )
+        assert len(results) == 1
+        # 原始余弦相似度为 1.0，惩罚后为 0.8
+        assert results[0][1] == pytest.approx(0.8, abs=1e-5)
+
+    def test_active_ranks_above_superseded(self):
+        """ACTIVE 算子排在 SUPERSEDED 之前（相同方向）。"""
+        lib = OperatorLibrary()
+        node = make_node()
+        fic = torch.tensor([1.0, 0, 0, 0, 0, 0, 0, 0])
+
+        op_old = lib.register(node, fic, environment_tag="env_A")
+        lib.mark_superseded(op_old)
+        op_new = lib.register(node, fic, environment_tag="env_B")
+
+        query = torch.tensor([1.0, 0, 0, 0, 0, 0, 0, 0])
+        results = lib.retrieve(query, top_k=2, include_superseded=True)
+        assert len(results) == 2
+        assert results[0][0] == op_new   # ACTIVE 排第一
+        assert results[1][0] == op_old   # SUPERSEDED 排第二
+
+    def test_superseded_below_threshold_excluded(self):
+        """惩罚后低于阈值的 SUPERSEDED 算子不返回。"""
+        lib = OperatorLibrary()
+        node = make_node()
+        fic = torch.tensor([1.0, 1.0, 0, 0, 0, 0, 0, 0])
+        op_id = lib.register(node, fic)
+        lib.mark_superseded(op_id)
+
+        query = torch.tensor([1.0, 0, 0, 0, 0, 0, 0, 1.0])
+        # 原始相似度约 0.5，惩罚后 0.4，低于 0.5 阈值
+        results = lib.retrieve(
+            query, top_k=1,
+            similarity_threshold=0.5,
+            include_superseded=True,
+            superseded_penalty=0.8,
+        )
+        assert results == []
+
+
+class TestReactivate:
+    """reactivate() 行为验证。"""
+
+    def test_reactivate_superseded(self):
+        """恢复 SUPERSEDED 算子为 ACTIVE。"""
+        lib = OperatorLibrary()
+        node = make_node()
+        op_id = lib.register(node, torch.randn(PI_WIDTH))
+        lib.mark_superseded(op_id)
+        assert lib.active_count == 0
+
+        assert lib.reactivate(op_id) is True
+        assert lib.get_entry(op_id).status == OperatorStatus.ACTIVE
+        assert lib.active_count == 1
+
+    def test_reactivate_already_active(self):
+        """已经是 ACTIVE 的算子返回 False。"""
+        lib = OperatorLibrary()
+        node = make_node()
+        op_id = lib.register(node, torch.randn(PI_WIDTH))
+        assert lib.reactivate(op_id) is False
+
+    def test_reactivate_nonexistent(self):
+        """不存在的算子返回 False。"""
+        lib = OperatorLibrary()
+        assert lib.reactivate("op_9999") is False
+
+    def test_reactivated_appears_in_normal_retrieve(self):
+        """复活后的算子在默认检索中可见。"""
+        lib = OperatorLibrary()
+        node = make_node()
+        fic = torch.tensor([1.0, 0, 0, 0, 0, 0, 0, 0])
+        op_id = lib.register(node, fic)
+        lib.mark_superseded(op_id)
+
+        # SUPERSEDED 不出现
+        assert lib.retrieve(fic, top_k=1) == []
+
+        # 复活后出现
+        lib.reactivate(op_id)
+        results = lib.retrieve(fic, top_k=1)
+        assert len(results) == 1
+        assert results[0][0] == op_id
+
+
+class TestEnvironmentTagFilter:
+    """环境标签过滤验证。"""
+
+    def test_environment_tag_priority(self):
+        """同标签算子优先返回（相似度相同时）。"""
+        lib = OperatorLibrary()
+        node = make_node()
+        fic = torch.tensor([1.0, 0, 0, 0, 0, 0, 0, 0])
+
+        op_a = lib.register(node, fic, environment_tag="env_A")
+        op_b = lib.register(node, fic, environment_tag="env_B")
+
+        query = torch.tensor([1.0, 0, 0, 0, 0, 0, 0, 0])
+        # 不指定标签
+        results_no_tag = lib.retrieve(query, top_k=2)
+        assert len(results_no_tag) == 2
+
+        # 指定 env_B，env_B 应排第一
+        results_b = lib.retrieve(query, top_k=2, environment_tag="env_B")
+        assert results_b[0][0] == op_b
+
+        # 指定 env_A，env_A 应排第一
+        results_a = lib.retrieve(query, top_k=2, environment_tag="env_A")
+        assert results_a[0][0] == op_a
+
+    def test_environment_tag_does_not_exclude(self):
+        """环境标签只影响排序，不排除其他标签。"""
+        lib = OperatorLibrary()
+        node = make_node()
+        fic = torch.tensor([1.0, 0, 0, 0, 0, 0, 0, 0])
+        lib.register(node, fic, environment_tag="env_A")
+
+        query = torch.tensor([1.0, 0, 0, 0, 0, 0, 0, 0])
+        results = lib.retrieve(query, top_k=1, environment_tag="env_B")
+        assert len(results) == 1  # 仍然返回 env_A 的算子
+
+
+# ====== P4 集成：环境回切 A→B→A ======
+
+class TestEnvironmentSwitchIntegration:
+    """环境回切场景验证。"""
+
+    def test_a_b_a_switch_library_available(self):
+        """A→B→A 切换后，原环境 A 的算子可通过 include_superseded 检索。"""
+        lib = OperatorLibrary()
+        node = make_node()
+        fic_a = torch.tensor([1.0, 0, 0, 0, 0, 0, 0, 0])
+        fic_b = torch.tensor([0, 1.0, 0, 0, 0, 0, 0, 0])
+
+        # 环境 A：注册算子
+        op_a = lib.register(node, fic_a, environment_tag="env_A")
+        assert lib.active_count == 1
+
+        # 环境 B：注册新算子，旧算子 SUPERSEDED
+        op_b = lib.register(node, fic_b, environment_tag="env_B")
+        lib.mark_superseded(op_a)
+        assert lib.active_count == 1
+
+        # 回切环境 A：默认检索只有 env_B
+        results_default = lib.retrieve(fic_a, top_k=2)
+        ids_default = [r[0] for r in results_default]
+        assert op_a not in ids_default
+
+        # 用 include_superseded 可以找到 env_A
+        results_incl = lib.retrieve(
+            fic_a, top_k=2, include_superseded=True,
+            environment_tag="env_A",
+        )
+        ids_incl = [r[0] for r in results_incl]
+        assert op_a in ids_incl
+
+        # 复活后正常检索可见
+        lib.reactivate(op_a)
+        results_after = lib.retrieve(fic_a, top_k=2)
+        ids_after = [r[0] for r in results_after]
+        assert op_a in ids_after

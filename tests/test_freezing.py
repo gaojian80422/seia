@@ -296,3 +296,129 @@ class TestTopology2DBasic:
 
         assert slot.freezing_tracker is not None
         assert slot.freezing_tracker.state == NodeState.ACTIVE
+
+
+# ====== P2：挑战者来源选择策略 ======
+
+class TestChallengeSourceStrategy:
+    """challenge_source_strategy 三种策略行为验证。"""
+
+    def _setup_frozen_node_with_library(self, strategy="error_ratio"):
+        """创建冻结节点 + 算子库的测试设施。"""
+        from src.operator_library import OperatorLibrary
+
+        config = SEIAConfig(
+            challenge_source_strategy=strategy,
+            challenge_dramatic_multiplier=3.0,
+            library_similarity_threshold=0.0,
+        )
+        node = SEIANode(config)
+        tracker = FreezingTracker(config)
+        pi = torch.randn(config.prediction_interface_width)
+        tracker.freeze(node, pi, frozen_error=0.01)
+
+        lib = OperatorLibrary()
+        lib.register(node, pi, fm_value=1.0, frozen_error=0.01)
+
+        return config, node, tracker, lib
+
+    def test_error_ratio_below_threshold_uses_clone(self):
+        """error_ratio 策略：误差比低于 multiplier → clone_mutate。"""
+        config, node, tracker, lib = self._setup_frozen_node_with_library("error_ratio")
+
+        # 误差比 = 0.02 / 0.01 = 2.0 < 3.0 → 不走库
+        challenger = tracker.start_challenge(
+            node, config, current_error=0.02, operator_library=lib
+        )
+        assert tracker.challenger_source == "clone_mutate"
+
+    def test_error_ratio_above_threshold_uses_library(self):
+        """error_ratio 策略：误差比高于 multiplier → 从库检索。"""
+        config, node, tracker, lib = self._setup_frozen_node_with_library("error_ratio")
+
+        # 误差比 = 0.05 / 0.01 = 5.0 > 3.0 → 走库
+        challenger = tracker.start_challenge(
+            node, config, current_error=0.05, operator_library=lib
+        )
+        assert tracker.challenger_source is not None
+        assert tracker.challenger_source.startswith("library:")
+
+    def test_library_first_always_uses_library(self):
+        """library_first 策略：有库就用库，不管误差比。"""
+        config, node, tracker, lib = self._setup_frozen_node_with_library("library_first")
+
+        # 误差比 = 0.011 / 0.01 = 1.1 < 3.0，但 library_first 无视误差比
+        challenger = tracker.start_challenge(
+            node, config, current_error=0.011, operator_library=lib
+        )
+        assert tracker.challenger_source is not None
+        assert tracker.challenger_source.startswith("library:")
+
+    def test_library_first_falls_back_to_clone(self):
+        """library_first 策略：库为空时退回 clone_mutate。"""
+        from src.operator_library import OperatorLibrary
+
+        config = SEIAConfig(
+            challenge_source_strategy="library_first",
+            library_similarity_threshold=0.99,  # 极高阈值，确保匹配不到
+        )
+        node = SEIANode(config)
+        tracker = FreezingTracker(config)
+        pi = torch.randn(config.prediction_interface_width)
+        tracker.freeze(node, pi, frozen_error=0.01)
+
+        # 库中有算子但方向完全不同
+        lib = OperatorLibrary()
+        other_node = SEIANode(config)
+        lib.register(other_node, -pi)  # 反方向，相似度为 -1
+
+        challenger = tracker.start_challenge(
+            node, config, current_error=0.05, operator_library=lib
+        )
+        assert tracker.challenger_source == "clone_mutate"
+
+    def test_clone_only_never_uses_library(self):
+        """clone_only 策略：始终 clone_mutate，即使库中有完美匹配。"""
+        config, node, tracker, lib = self._setup_frozen_node_with_library("clone_only")
+
+        # 误差比很高，库中有完美匹配，但 clone_only 不走库
+        challenger = tracker.start_challenge(
+            node, config, current_error=1.0, operator_library=lib
+        )
+        assert tracker.challenger_source == "clone_mutate"
+
+    def test_library_first_no_library_provided(self):
+        """library_first 策略：未提供库时退回 clone_mutate。"""
+        config = SEIAConfig(challenge_source_strategy="library_first")
+        node = SEIANode(config)
+        tracker = FreezingTracker(config)
+        pi = torch.randn(config.prediction_interface_width)
+        tracker.freeze(node, pi, frozen_error=0.01)
+
+        challenger = tracker.start_challenge(node, config, current_error=0.05)
+        assert tracker.challenger_source == "clone_mutate"
+
+    def test_library_retrieves_superseded_for_challenge(self):
+        """库挑战时 include_superseded=True，SUPERSEDED 算子也可用。"""
+        from src.operator_library import OperatorLibrary
+
+        config = SEIAConfig(
+            challenge_source_strategy="library_first",
+            library_similarity_threshold=0.0,
+        )
+        node = SEIANode(config)
+        tracker = FreezingTracker(config)
+        pi = torch.randn(config.prediction_interface_width)
+        tracker.freeze(node, pi, frozen_error=0.01)
+
+        lib = OperatorLibrary()
+        op_id = lib.register(node, pi, fm_value=1.0)
+        lib.mark_superseded(op_id)
+        assert lib.active_count == 0
+
+        # library_first + include_superseded → 仍能找到
+        challenger = tracker.start_challenge(
+            node, config, current_error=0.05, operator_library=lib
+        )
+        assert tracker.challenger_source is not None
+        assert tracker.challenger_source.startswith("library:")

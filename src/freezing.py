@@ -199,20 +199,34 @@ class FreezingTracker:
     ) -> SEIANode | None:
         """尝试从库检索挑战者（spec §8.3.4）。
 
-        仅当误差剧烈飙升且库中有相似算子时使用。
+        策略由 config.challenge_source_strategy 控制：
+        - "error_ratio"（默认）：仅当误差剧烈飙升时从库检索，适用于连续值域
+        - "library_first"：有库就用库，适用于离散域（GoL 规则切换无"轻微"漂移）
+        - "clone_only"：禁用库挑战，始终返回 None
 
         Returns:
-            从库恢复的节点，或 None（不满足条件）
+            从库恢复的节点，或 None（不满足条件 / 策略为 clone_only）
         """
-        if operator_library is None or current_error is None:
-            return None
-        if self.frozen_snapshot_error is None or self.frozen_snapshot_error == 0:
+        strategy = config.challenge_source_strategy
+
+        # clone_only 策略：直接退出
+        if strategy == "clone_only":
             return None
 
-        # 剧烈飙升判定
-        dramatic_ratio = current_error / self.frozen_snapshot_error
-        if dramatic_ratio <= config.challenge_dramatic_multiplier:
+        if operator_library is None:
             return None
+
+        # error_ratio 策略：需要误差比判定
+        if strategy == "error_ratio":
+            if current_error is None:
+                return None
+            if self.frozen_snapshot_error is None or self.frozen_snapshot_error == 0:
+                return None
+            dramatic_ratio = current_error / self.frozen_snapshot_error
+            if dramatic_ratio <= config.challenge_dramatic_multiplier:
+                return None
+
+        # library_first 策略：跳过误差比判定，直接检索
 
         # 用当前特征身份码检索
         if self.feature_identity_code is None:
@@ -222,6 +236,7 @@ class FreezingTracker:
             query_code=self.feature_identity_code,
             top_k=1,
             similarity_threshold=config.library_similarity_threshold,
+            include_superseded=True,  # 环境回切时 SUPERSEDED 算子也可用
         )
         if not results:
             return None

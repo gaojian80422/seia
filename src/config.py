@@ -81,3 +81,9 @@ class SEIAConfig:
     # --- Step 6 新增：算子库参数（详见 spec §12 + §8.3.4）---
     challenge_dramatic_multiplier: float = 3.0  # 误差飙升判定：current_error > frozen_error * multiplier → 从库检索
     library_similarity_threshold: float = 0.5  # 库检索最低余弦相似度
+
+    # 挑战者来源选择策略（详见 freezing.md）
+    # "error_ratio" — 默认，误差比判定（适用于连续值域，如热传导/Gray-Scott）
+    # "library_first" — 有库就用库，无库退回 clone_mutate（适用于离散域，如 GoL）
+    # "clone_only" — 始终 clone_mutate，禁用库挑战（调试用）
+    challenge_source_strategy: str = "error_ratio"

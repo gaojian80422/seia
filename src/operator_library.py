@@ -117,13 +117,26 @@ class OperatorLibrary:
         query_code: torch.Tensor,
         top_k: int = 1,
         similarity_threshold: float = 0.0,
+        include_superseded: bool = False,
+        superseded_penalty: float = 0.8,
+        environment_tag: str | None = None,
     ) -> list[tuple[str, float]]:
-        """余弦相似度检索 ACTIVE 算子（spec §12.2）。
+        """余弦相似度检索算子（spec §12.2）。
+
+        默认只检索 ACTIVE 算子。设置 include_superseded=True 可同时检索
+        SUPERSEDED 算子（相似度乘以惩罚因子），用于"剧烈飙升"场景——
+        宁可用旧版本也比从零开始好。
+
+        注意：余弦相似度仅适用于同源节点（同一训练路径产生的 PI 编码）。
+        不同随机种子训练的节点 PI 编码方向完全不同，跨源检索无意义（洞见十四）。
 
         Args:
             query_code: 查询用的特征身份码
             top_k: 返回前 k 个最相似的
             similarity_threshold: 最低相似度阈值，低于此值不返回
+            include_superseded: 是否包含 SUPERSEDED 算子（相似度乘以惩罚因子）
+            superseded_penalty: SUPERSEDED 算子的相似度惩罚因子（默认 0.8）
+            environment_tag: 可选环境标签过滤，优先返回同标签算子
 
         Returns:
             [(operator_id, similarity), ...] 按相似度降序
@@ -134,7 +147,7 @@ class OperatorLibrary:
 
         results: list[tuple[str, float]] = []
         for entry in self._entries.values():
-            if entry.status != OperatorStatus.ACTIVE:
+            if entry.status == OperatorStatus.SUPERSEDED and not include_superseded:
                 continue
             stored = entry.feature_identity_code.float()
             if stored.norm() < 1e-10:
@@ -143,11 +156,23 @@ class OperatorLibrary:
             sim = torch.nn.functional.cosine_similarity(
                 query.unsqueeze(0), stored.unsqueeze(0)
             ).item()
+            # SUPERSEDED 算子施加惩罚
+            if entry.status == OperatorStatus.SUPERSEDED:
+                sim *= superseded_penalty
             if sim >= similarity_threshold:
                 results.append((entry.operator_id, sim))
 
-        # 按相似度降序排列
-        results.sort(key=lambda x: x[1], reverse=True)
+        # 环境标签过滤：同标签优先（相同相似度时排在前面）
+        if environment_tag is not None:
+            results.sort(
+                key=lambda x: (
+                    x[1],
+                    1 if self._entries[x[0]].environment_tag == environment_tag else 0,
+                ),
+                reverse=True,
+            )
+        else:
+            results.sort(key=lambda x: x[1], reverse=True)
         return results[:top_k]
 
     def get_entry(self, operator_id: str) -> OperatorEntry | None:
@@ -205,6 +230,26 @@ class OperatorLibrary:
         if entry is None:
             return False
         entry.status = OperatorStatus.SUPERSEDED
+        return True
+
+    def reactivate(self, operator_id: str) -> bool:
+        """恢复 SUPERSEDED 算子为 ACTIVE（环境回切时旧算子"复活"）。
+
+        当 SUPERSEDED 算子被成功实例化并赢得挑战时调用。
+        语义：被淘汰不是永久的，环境回切时旧算子可以复活。
+
+        Args:
+            operator_id: 算子 ID
+
+        Returns:
+            True 如果成功恢复，False 如果算子不存在或已是 ACTIVE
+        """
+        entry = self._entries.get(operator_id)
+        if entry is None:
+            return False
+        if entry.status == OperatorStatus.ACTIVE:
+            return False
+        entry.status = OperatorStatus.ACTIVE
         return True
 
     def get_all_entries(self) -> list[OperatorEntry]:

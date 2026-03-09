@@ -10,26 +10,29 @@ Phase 2 进行中。Phase 1（Step 0-3）已完成，**Step 4-6 已完成**。
 - Step 6（算子库）验证通过：5/5 标准达成
 - 核心代码：`src/{config,data,node,fm,lateral,topology,bifurcation,freezing,vertical,mutation,operator_library}.py`
 - 实验脚本：`experiments/{step0_1d_shift,step1_rule110,step2_game_of_life,step3_heat_diffusion,step4_reaction_diffusion,step5_mutation,step6_operator_library}.py`
-- 345 个测试全部通过（299 旧 + 46 新）
+- 363 个测试全部通过（345 旧 + 18 新）
 - 上次更新：2026-03-09
 
 ## Step 6 新增
 - `src/operator_library.py` — 算子库（**新建**）
   - `OperatorStatus`：ACTIVE / SUPERSEDED 枚举
   - `OperatorEntry`：算子条目（feature_identity_code + encoder/decoder deepcopy + 元数据）
-  - `OperatorLibrary`：register / retrieve / instantiate_node / mark_superseded
+  - `OperatorLibrary`：register / retrieve / instantiate_node / mark_superseded / reactivate
   - deepcopy 存储策略（与 mutation.py:snapshot_node 一致，支持变异后结构）
-- `src/config.py` — 2 个新字段（向后兼容）
+- `src/config.py` — 3 个新字段（向后兼容）
   - `challenge_dramatic_multiplier=3.0`：误差飙升判定倍率
   - `library_similarity_threshold=0.5`：库检索最低余弦相似度
+  - `challenge_source_strategy="error_ratio"`：挑战者来源选择策略
 - `src/freezing.py` — 最小扩展（完全向后兼容）
   - `freeze()` 新增可选 `operator_library` 参数，自动入库
   - `start_challenge()` 新增可选 `operator_library` + `current_error` 参数，挑战者来源选择
   - `complete_challenge()` 新增可选 `operator_library` + `frozen_operator_id` 参数，自动标记 SUPERSEDED
   - 新增 `frozen_snapshot_error` 和 `challenger_source` 属性
+  - `_try_library_challenger()` 支持三种策略 + include_superseded
 - `experiments/step6_operator_library.py` — 四阶段多环境实验
-- `tests/test_operator_library.py` — 26 个单元测试
+- `tests/test_operator_library.py` — 37 个单元测试（+11 新）
 - `tests/test_step6.py` — 20 个集成测试
+- `tests/test_freezing.py` — 新增 7 个策略测试
 
 ## Step 6 关键发现
 
@@ -47,6 +50,22 @@ Phase B 101 步胜出，Phase C 67 步胜出，与 clone_mutate 速度一致。
 
 详见 `devlog/step6-findings.md`。
 
+## Step 6 后续修复（4 个设计问题）
+
+### P4：SUPERSEDED 库清空 → 环境感知状态管理
+- `retrieve()` 新增 `include_superseded` 参数（SUPERSEDED 算子惩罚后可检索）
+- `reactivate()` 方法允许旧算子"复活"
+- 环境标签过滤：同标签算子排序优先
+
+### P2：dramatic_multiplier 区分失效 → 可配置策略
+- `challenge_source_strategy`：error_ratio（连续值域）/ library_first（离散域）/ clone_only（调试）
+- 库检索启用 include_superseded，SUPERSEDED 算子也可作为挑战来源
+
+### P1：PI 编码跨源不可比 → 文档化约束
+- `retrieve()` docstring 明确跨源限制
+
+### P3：GoL 稳态不敏感 → 已文档化（无代码改动）
+
 ## Step 6 实验结果
 
 | 指标 | 值 |
@@ -58,7 +77,7 @@ Phase B 101 步胜出，Phase C 67 步胜出，与 clone_mutate 速度一致。
 | Phase C 来源 | library:op_0001 |
 | Phase B 挑战步数 | 101 |
 | Phase C 挑战步数 | 67 |
-| 测试总数 | 345（+46 新）|
+| 测试总数 | 363（+18 修复新增）|
 | 回归 | 0 |
 
 ## Step 5 关键发现
