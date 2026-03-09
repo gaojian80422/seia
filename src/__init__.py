@@ -9,6 +9,7 @@ from src.lateral import LateralConnection
 from src.topology import Topology, NodeSlot, Topology2D, NodeSlot2D
 from src.bifurcation import BifurcationTrigger
 from src.freezing import FreezingTracker, NodeState
+from src.operator_library import OperatorLibrary, OperatorEntry, OperatorStatus
 
 __all__ = [
     "SEIAConfig",
@@ -25,4 +26,7 @@ __all__ = [
     "BifurcationTrigger",
     "FreezingTracker",
     "NodeState",
+    "OperatorLibrary",
+    "OperatorEntry",
+    "OperatorStatus",
 ]

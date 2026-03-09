@@ -77,3 +77,7 @@ class SEIAConfig:
     mutation_narrow_min_width: int = 4  # 最小宽度
     mutation_narrow_percentile: float = 25.0  # 剪除百分位
     mutation_activation_window: int = 100  # 激活追踪窗口
+
+    # --- Step 6 新增：算子库参数（详见 spec §12 + §8.3.4）---
+    challenge_dramatic_multiplier: float = 3.0  # 误差飙升判定：current_error > frozen_error * multiplier → 从库检索
+    library_similarity_threshold: float = 0.5  # 库检索最低余弦相似度

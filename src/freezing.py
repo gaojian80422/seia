@@ -3,13 +3,22 @@
 
 逐层冻结：预测误差持续低于阈值 → 冻结参数 + 快照特征身份码（spec §8.1-8.2）。
 原地挑战：冻结节点误差持续偏高 → 克隆变异挑战者分时比较（spec §8.3）。
+挑战者来源选择（spec §8.3.4，洞见五）：
+  - 误差轻微上升 → 克隆+变异
+  - 误差剧烈飙升 → 从算子库检索
 """
+from __future__ import annotations
+
 import torch
 from collections import deque
 from enum import Enum, auto
+from typing import TYPE_CHECKING
 
 from src.config import SEIAConfig
 from src.node import SEIANode
+
+if TYPE_CHECKING:
+    from src.operator_library import OperatorLibrary
 
 
 class NodeState(Enum):
@@ -39,9 +48,14 @@ class FreezingTracker:
         # 挑战条件：冻结后误差连续高于阈值的步数
         self._high_error_count: int = 0
 
+        # 冻结时的预测误差快照（用于挑战来源决策，spec §8.3.4）
+        self.frozen_snapshot_error: float | None = None
+
         # 挑战状态
         self.challenger: SEIANode | None = None
         self._challenger_win_count: int = 0
+        # 挑战者来源记录（"clone_mutate" 或 "library:op_XXXX"）
+        self.challenger_source: str | None = None
 
     def record_step(self, prediction_error: float) -> None:
         """记录每步预测误差，更新内部计数器。
@@ -88,18 +102,35 @@ class FreezingTracker:
             and self._high_error_count >= self.config.challenge_patience
         )
 
-    def freeze(self, node: SEIANode, pi_snapshot: torch.Tensor) -> None:
+    def freeze(
+        self,
+        node: SEIANode,
+        pi_snapshot: torch.Tensor,
+        frozen_error: float = 0.0,
+        operator_library: OperatorLibrary | None = None,
+        fm_value: float = 0.0,
+        environment_tag: str = "",
+    ) -> str | None:
         """执行冻结。
 
         冻结参数，快照特征身份码（spec §8.2）。
         冻结节点仍然产生预测，只是不再更新参数（spec §2.1.2）。
+        可选自动入库（spec §12.1）。
 
         Args:
             node: 要冻结的节点
             pi_snapshot: 预测接口的稳态输出模式，作为特征身份码
+            frozen_error: 冻结时的预测误差（用于挑战来源决策）
+            operator_library: 可选算子库，非 None 则自动入库
+            fm_value: 冻结时的累积 FM
+            environment_tag: 环境标签
+
+        Returns:
+            operator_id: 如果入库则返回 ID，否则 None
         """
         self.state = NodeState.FROZEN
         self.feature_identity_code = pi_snapshot.detach().clone()
+        self.frozen_snapshot_error = frozen_error
         self._low_error_count = 0
         self._high_error_count = 0
 
@@ -108,14 +139,37 @@ class FreezingTracker:
             for param in module.parameters():
                 param.requires_grad = False
 
-    def start_challenge(self, frozen_node: SEIANode, config: SEIAConfig) -> SEIANode:
-        """启动挑战过程。
+        # 可选自动入库
+        op_id = None
+        if operator_library is not None:
+            op_id = operator_library.register(
+                node=node,
+                feature_identity_code=pi_snapshot,
+                fm_value=fm_value,
+                frozen_error=frozen_error,
+                environment_tag=environment_tag,
+            )
+        return op_id
 
-        从冻结节点克隆+变异创建挑战者（spec §8.3.4）。
+    def start_challenge(
+        self,
+        frozen_node: SEIANode,
+        config: SEIAConfig,
+        current_error: float | None = None,
+        operator_library: OperatorLibrary | None = None,
+    ) -> SEIANode:
+        """启动挑战过程（spec §8.3.4，洞见五）。
+
+        挑战者来源选择：
+        - 误差剧烈飙升（> frozen_error × dramatic_multiplier）且库中有相似算子 → 从库检索
+        - 否则 → 克隆+变异（现有逻辑）
+        - 库中无足够相似算子 → 退回克隆+变异
 
         Args:
             frozen_node: 被挑战的冻结节点
             config: 配置
+            current_error: 当前误差（可选，用于来源决策）
+            operator_library: 算子库（可选，用于库检索）
 
         Returns:
             challenger: 挑战者节点
@@ -123,7 +177,75 @@ class FreezingTracker:
         self.state = NodeState.CHALLENGED
         self._challenger_win_count = 0
 
-        # 克隆 + 变异（spec §8.3.4 误差轻微上升 → 克隆变异）
+        # 来源决策（spec §8.3.4 + 洞见五）
+        challenger = self._try_library_challenger(
+            frozen_node, config, current_error, operator_library
+        )
+
+        if challenger is None:
+            # 退回克隆+变异
+            challenger = self._clone_mutate_challenger(frozen_node, config)
+            self.challenger_source = "clone_mutate"
+
+        self.challenger = challenger
+        return challenger
+
+    def _try_library_challenger(
+        self,
+        frozen_node: SEIANode,
+        config: SEIAConfig,
+        current_error: float | None,
+        operator_library: OperatorLibrary | None,
+    ) -> SEIANode | None:
+        """尝试从库检索挑战者（spec §8.3.4）。
+
+        仅当误差剧烈飙升且库中有相似算子时使用。
+
+        Returns:
+            从库恢复的节点，或 None（不满足条件）
+        """
+        if operator_library is None or current_error is None:
+            return None
+        if self.frozen_snapshot_error is None or self.frozen_snapshot_error == 0:
+            return None
+
+        # 剧烈飙升判定
+        dramatic_ratio = current_error / self.frozen_snapshot_error
+        if dramatic_ratio <= config.challenge_dramatic_multiplier:
+            return None
+
+        # 用当前特征身份码检索
+        if self.feature_identity_code is None:
+            return None
+
+        results = operator_library.retrieve(
+            query_code=self.feature_identity_code,
+            top_k=1,
+            similarity_threshold=config.library_similarity_threshold,
+        )
+        if not results:
+            return None
+
+        best_op_id, best_sim = results[0]
+        challenger = operator_library.instantiate_node(best_op_id, config)
+        if challenger is None:
+            return None
+
+        # 施加轻微变异（从库恢复后也需要适应性扰动）
+        mu = config.clone_mutation_rate
+        sigma = config.clone_noise_std
+        for module in [challenger.encoder, challenger.decoder]:
+            for param in module.parameters():
+                noise = torch.randn_like(param.data) * sigma
+                param.data = param.data * (1 - mu) + noise * mu
+
+        self.challenger_source = f"library:{best_op_id}"
+        return challenger
+
+    def _clone_mutate_challenger(
+        self, frozen_node: SEIANode, config: SEIAConfig
+    ) -> SEIANode:
+        """克隆+变异创建挑战者（原有逻辑，spec §8.3.4 误差轻微上升）。"""
         challenger = SEIANode(config)
         parent_state = frozen_node.get_state()
 
@@ -153,7 +275,6 @@ class FreezingTracker:
                 noise = torch.randn_like(param.data) * sigma
                 param.data = param.data * (1 - mu) + noise * mu
 
-        self.challenger = challenger
         return challenger
 
     def record_challenge_step(
@@ -181,12 +302,20 @@ class FreezingTracker:
             and self._challenger_win_count >= self.config.challenge_win_patience
         )
 
-    def complete_challenge(self, success: bool, node: SEIANode) -> SEIANode | None:
+    def complete_challenge(
+        self,
+        success: bool,
+        node: SEIANode,
+        operator_library: OperatorLibrary | None = None,
+        frozen_operator_id: str | None = None,
+    ) -> SEIANode | None:
         """完成挑战过程。
 
         Args:
             success: 挑战是否成功
             node: 原冻结节点
+            operator_library: 可选算子库（成功时标记旧算子为 SUPERSEDED）
+            frozen_operator_id: 被挑战的算子 ID
 
         Returns:
             如果成功，返回挑战者节点（替代原节点）；失败返回 None。
@@ -195,11 +324,16 @@ class FreezingTracker:
             # 挑战成功：挑战者取代冻结节点（spec §8.3.3）
             winner = self.challenger
             self.challenger = None
+            # 标记旧算子为 SUPERSEDED（spec §12.3）
+            if operator_library is not None and frozen_operator_id is not None:
+                operator_library.mark_superseded(frozen_operator_id)
             # 重置为活跃状态（新节点需要继续训练直到自己也冻结）
             self.state = NodeState.ACTIVE
             self._low_error_count = 0
             self._high_error_count = 0
             self._challenger_win_count = 0
+            self.challenger_source = None
+            self.frozen_snapshot_error = None
             return winner
         else:
             # 挑战失败：回到冻结状态
@@ -207,4 +341,5 @@ class FreezingTracker:
             self.state = NodeState.FROZEN
             self._challenger_win_count = 0
             self._high_error_count = 0
+            self.challenger_source = None
             return None

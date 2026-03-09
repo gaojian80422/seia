@@ -1,31 +1,65 @@
 # SEIA 项目进度
 
 ## 当前阶段
-Phase 2 进行中。Phase 1（Step 0-3）已完成，**Step 4-5 已完成**。
+Phase 2 进行中。Phase 1（Step 0-3）已完成，**Step 4-6 已完成**。
 
 ## 当前状态
 - Step 0-3（Phase 1）全部验证通过
 - Step 4（反应扩散 + 纵向分裂）验证通过：5/5 标准达成
 - Step 5（变异原语 + FM 引导）验证通过：4/4 标准达成
-- 核心代码：`src/{config,data,node,fm,lateral,topology,bifurcation,freezing,vertical,mutation}.py`
-- 实验脚本：`experiments/{step0_1d_shift,step1_rule110,step2_game_of_life,step3_heat_diffusion,step4_reaction_diffusion,step5_mutation}.py`
-- 299 个测试全部通过（250 旧 + 49 新）
+- Step 6（算子库）验证通过：5/5 标准达成
+- 核心代码：`src/{config,data,node,fm,lateral,topology,bifurcation,freezing,vertical,mutation,operator_library}.py`
+- 实验脚本：`experiments/{step0_1d_shift,step1_rule110,step2_game_of_life,step3_heat_diffusion,step4_reaction_diffusion,step5_mutation,step6_operator_library}.py`
+- 345 个测试全部通过（299 旧 + 46 新）
 - 上次更新：2026-03-09
 
-## Step 5 新增
-- `src/mutation.py` — 变异原语引擎（**新建**）
-  - 四种原语：`mutate_deepen`/`mutate_reduce`/`mutate_widen`/`mutate_narrow`
-  - `ActivationTracker`：隐藏层激活追踪，支持 Narrow 决策
-  - `MutationEngine`：FM 触发 + 类型选择 + snapshot/rollback + FM 验证循环
-  - `collect_activations()`：forward hook 采集隐藏层激活
-  - 外科手术模式：不修改 node.py，通过外部操作 encoder/decoder
-- `src/config.py` — 8 个新字段（向后兼容）
-  - `mutation_fm_threshold`, `mutation_stagnation_patience`, `mutation_validation_steps`
-  - `mutation_deepen_hidden_width`, `mutation_widen_extra`, `mutation_narrow_min_width`
-  - `mutation_narrow_percentile`, `mutation_activation_window`
-- `experiments/step5_mutation.py` — 五阶段实验（基线→Deepen→Widen→Narrow→验证）
-- `tests/test_mutation.py` — 38 个单元测试
-- `tests/test_step5.py` — 11 个集成测试
+## Step 6 新增
+- `src/operator_library.py` — 算子库（**新建**）
+  - `OperatorStatus`：ACTIVE / SUPERSEDED 枚举
+  - `OperatorEntry`：算子条目（feature_identity_code + encoder/decoder deepcopy + 元数据）
+  - `OperatorLibrary`：register / retrieve / instantiate_node / mark_superseded
+  - deepcopy 存储策略（与 mutation.py:snapshot_node 一致，支持变异后结构）
+- `src/config.py` — 2 个新字段（向后兼容）
+  - `challenge_dramatic_multiplier=3.0`：误差飙升判定倍率
+  - `library_similarity_threshold=0.5`：库检索最低余弦相似度
+- `src/freezing.py` — 最小扩展（完全向后兼容）
+  - `freeze()` 新增可选 `operator_library` 参数，自动入库
+  - `start_challenge()` 新增可选 `operator_library` + `current_error` 参数，挑战者来源选择
+  - `complete_challenge()` 新增可选 `operator_library` + `frozen_operator_id` 参数，自动标记 SUPERSEDED
+  - 新增 `frozen_snapshot_error` 和 `challenger_source` 属性
+- `experiments/step6_operator_library.py` — 四阶段多环境实验
+- `tests/test_operator_library.py` — 26 个单元测试
+- `tests/test_step6.py` — 20 个集成测试
+
+## Step 6 关键发现
+
+### GoL 规则切换误差跳升幅度远超预期
+冻结误差 ~0.008，切换规则+重置数据后误差跳到 0.12-0.25（15-30 倍）。dramatic_multiplier=3.0 下所有切换都判定为"剧烈飙升"。渐进式漂移需不重置数据，但 GoL 稳态对规则变化不敏感。
+
+### PI 编码余弦相似度不适合跨源比较
+不同随机种子训练的节点，PI 编码方向完全不同，相似度为负。特征身份码的价值在于同源节点的时序对比（历史版本回退），而非跨节点知识移植。
+
+### 核心模块零修改第四次验证（洞见九）
+node.py 等 8 个核心模块未修改。operator_library.py 独立新模块，freezing.py 仅增加可选参数。
+
+### 库挑战者有效且快速收敛
+Phase B 101 步胜出，Phase C 67 步胜出，与 clone_mutate 速度一致。
+
+详见 `devlog/step6-findings.md`。
+
+## Step 6 实验结果
+
+| 指标 | 值 |
+|------|------|
+| 库中算子 | 3（B3/S23, B36/S23, B368/S245）|
+| ACTIVE 算子 | 1 |
+| SUPERSEDED 算子 | 2 |
+| Phase B 来源 | library:op_0000 |
+| Phase C 来源 | library:op_0001 |
+| Phase B 挑战步数 | 101 |
+| Phase C 挑战步数 | 67 |
+| 测试总数 | 345（+46 新）|
+| 回归 | 0 |
 
 ## Step 5 关键发现
 
@@ -42,19 +76,6 @@ node.py 等 6 个核心模块未修改。mutation.py 通过外部操作实现所
 Deepen 后误差升 270%，但最终降至基线的 44%（0.0135→0.0059）。
 
 详见 `devlog/step5-findings.md`。
-
-## Step 5 实验结果
-
-| 指标 | 值 |
-|------|------|
-| 基线误差 | 0.0135 |
-| 最终误差 | 0.0059（改善 56%） |
-| Deepen | 接受（encoder 1→3 层） |
-| Widen | 接受（隐藏层 8→12） |
-| Narrow | 接受（12→8，精准移除） |
-| FM 回退 | 0 次 |
-| PI 宽度 | 全程 8（不变） |
-| 总参数量 | 1096 → 2192 |
 
 ## Step 4 关键发现
 
@@ -105,18 +126,22 @@ Deepen 后误差升 270%，但最终降至基线的 44%（0.0135→0.0059）。
 #### #15 FM 回退验证（Step 5 发现）
 **行动**：需在 PI 瓶颈场景（如 GoL 大网格）上验证变异回退机制。
 
+#### #16 特征身份码跨源可比性（Step 6 发现）
+**行动**：当前 PI 编码不适合跨源比较。未来可考虑标准化或领域自适应方案。
+
 ## 已完成
 - [x] Phase 1 完成（Step 0-3，189 测试通过）
 - [x] Phase 1 方法论提炼：10 条洞见（2026-03-09）
 - [x] Step 4 完成：反应扩散 + 纵向分裂 + 冻结/挑战 + 250 测试通过（2026-03-09）
 - [x] Step 5 完成：变异原语 + FM 引导 + 299 测试通过（2026-03-09）
+- [x] Step 6 完成：算子库 + 多环境切换 + 345 测试通过（2026-03-09）
 
-## 下一步：Step 6（算子库）
+## 下一步：Step 7（语义区域）
 
-**数据**：多环境切换
-**新机制**：冻结入库 + 特征身份码检索 + 从库挑战
-**验证目标**：入库/检索完整链条 + 挑战者来源选择
-**实现要点**：`src/operator_library.py` + 特征身份码相似度检索
+**数据**：MNIST
+**新机制**：语义区域 + 掩码推理分类
+**验证目标**：统计模式适应 + 分类准确率
+**实现要点**：观察帧语义区域配置 + 训练/推理掩码切换
 
 ## Phase 2 路线图
 
@@ -124,5 +149,5 @@ Deepen 后误差升 270%，但最终降至基线的 44%（0.0135→0.0059）。
 |------|------|--------|------|
 | Step 4 | 反应扩散 | 纵向分裂 | **已完成** |
 | Step 5 | 复用 Step 4 | 变异原语 | **已完成** |
-| Step 6 | 多环境切换 | 算子库 | 待开始 |
+| Step 6 | 多环境切换 | 算子库 | **已完成** |
 | Step 7 | MNIST | 语义区域 | 待开始 |
