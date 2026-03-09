@@ -8,10 +8,17 @@
 - 实验中产生重要发现时，**立即写入 devlog**，不要攒到实验结束
 - 重要发现 = 非预期现象、违反直觉的结论、影响设计的发现、决策及理由
 - 用 `/checkpoint` 显式保存当前所有发现并更新 PROGRESS.md
+- 用 `/distill-insights` 提炼方法论和哲学层面的经验（Step 完成后、devlog 新增 3+ 条发现后主动提议）
 - 上下文压缩后会自动提醒检查未记录的发现（PreCompact + SessionStart hook）
 
 ## 主动提示
 - 在必要时候提示架构，设计，文档，代码，工作流，claude code 相关 agent, skills, rules 等是否要更新和重构
+- **方法论提炼触发**（主动提议 `/distill-insights`）：
+  - 一个 Step 的实验验证通过后（里程碑时刻）
+  - 发现某个 principles.md 原则被实验验证或证伪时
+  - 调试过程中产生了违反直觉的结论，暗示更深层的设计规律时
+  - 同一类问题（如阈值调整、信号方向）在不同 Step 中反复出现时
+  - `/clear` 前如有未提炼到 methodology.md 的高层发现
 
 ## 项目简介
 自演化神经架构，从最小种子生长，通过预测编码（局部预测误差，无反向传播）学习，冻结成熟参数，持续演化永不重置。最终目标是在可重构芯片上实现软硬件协同演化。
@@ -28,10 +35,11 @@ Phase 1：PyTorch 纯算法验证。Step 0-2 已完成，下一步 Step 3（热�
 - `docs/spec.md` — 技术设计规格（是什么 & 怎么做）
 - `docs/doc-guide.md` — 文档架构指南（详细的组织规则）
 - `devlog/stepN-findings.md` — 各 Step 的实验发现与调试结论
+- `devlog/methodology.md` — 方法论与哲学洞见提炼（跨 Step 的高层经验）
 - `docs/conversation_history.md` — 设计对话记录
 
 实现任何机制前**先读对应的 spec 章节**。spec 共 20 章，覆盖种子结构、分裂、连接、FM 度量、路由等。
-实验完成后**先写 devlog 记录发现**，再更新 PROGRESS.md。
+实验完成后**先写 devlog 记录发现**，再更新 PROGRESS.md，最后检查是否需要 `/distill-insights` 提炼方法论。
 
 ## 核心约束
 1. **只用预测编码** — 禁止反向传播。每个节点最小化自己的局部预测误差。

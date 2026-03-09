@@ -16,3 +16,4 @@ allowed-tools: Read, Bash, Write
    - 所有分裂、冻结、挑战事件
 5. 与 `.claude/rules/testing.md` 中的成功标准对比
 6. 报告：通过/失败，附具体指标
+7. 如果实验通过（尤其是一个 Step 完成），**主动建议运行 `/distill-insights`** 提炼方法论洞见
