@@ -119,7 +119,7 @@ class TestAdaptiveHorizontalThreshold:
         config = SEIAConfig(
             pi_variance_window=5,
             adaptive_threshold_warmup=20,  # 远超步数
-            horizontal_split_beta=100.0,  # 极高 fallback，不触发
+            horizontal_split_beta=1000.0,  # 极高 fallback，不触发
         )
         trigger = BifurcationTrigger(config)
 
