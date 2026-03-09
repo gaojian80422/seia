@@ -37,7 +37,8 @@ class SEIAConfig:
     vertical_split_patience: int = 50  # 持续步数 N
 
     # 横向分裂阈值（详见 spec §4.1.2，Phase 1 预设）
-    horizontal_split_beta: float = 0.01  # PI 方差阈值
+    horizontal_split_beta: float = 0.01  # PI 方差阈值（warmup 期 fallback）
+    horizontal_split_z: float = 3.0  # 自适应阈值 Z 值：mean + Z*std
     pi_variance_window: int = 50  # PI 方差滑动窗口大小
 
     # 分裂成本（详见 spec §4.4，Phase 1 预设）

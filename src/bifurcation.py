@@ -4,7 +4,10 @@
 纵向分裂：预测误差平台期触发（spec §4.1.1）。
 横向分裂：PI 方差（熵代理）激增触发（spec §4.1.2）。
 Phase 1 使用 PI 输出的时间方差作为不确定性代理。
+横向分裂阈值自适应：warmup 期收集基线，之后 mean + Z*std（洞见七）。
 """
+import statistics
+
 import torch
 from collections import deque
 
@@ -16,7 +19,7 @@ class BifurcationTrigger:
 
     维护两个信号：
     1. 预测误差变化率 → 纵向分裂
-    2. PI 输出方差 → 横向分裂
+    2. PI 输出方差 → 横向分裂（自适应阈值）
     """
 
     def __init__(self, config: SEIAConfig):
@@ -30,6 +33,10 @@ class BifurcationTrigger:
         self._pi_window: deque[torch.Tensor] = deque(
             maxlen=config.pi_variance_window
         )
+
+        # 横向分裂自适应阈值（洞见七，类似 freezing.py 的自适应冻结阈值）
+        self._pi_var_warmup: list[float] = []  # warmup 期 PI 方差收集
+        self._adaptive_beta: float | None = None  # 自适应阈值（warmup 后计算）
 
     def record_step(
         self,
@@ -47,6 +54,9 @@ class BifurcationTrigger:
 
         # 检查纵向分裂条件
         self._update_plateau_count()
+
+        # 收集横向分裂自适应阈值的 warmup 数据
+        self._update_adaptive_beta()
 
     def _update_plateau_count(self) -> None:
         """更新误差平台期计数器。"""
@@ -78,12 +88,43 @@ class BifurcationTrigger:
         """是否应触发横向分裂。
 
         条件：PI 输出方差超过阈值（Phase 1 熵代理，spec §4.1.2）。
+        自适应阈值：warmup 期用绝对值 fallback，之后 mean + Z*std。
         """
         if len(self._pi_window) < self.config.pi_variance_window:
             return False
 
         pi_variance = self.compute_pi_variance()
-        return pi_variance > self.config.horizontal_split_beta
+        threshold = self._get_horizontal_threshold()
+        return pi_variance > threshold
+
+    def _update_adaptive_beta(self) -> None:
+        """每步收集 PI 方差 warmup 数据，warmup 完成后计算自适应阈值。"""
+        if self._adaptive_beta is not None:
+            return  # 已计算完毕
+        if len(self._pi_window) < self.config.pi_variance_window:
+            return  # 窗口未满，无法计算方差
+
+        pi_variance = self.compute_pi_variance()
+        warmup_n = self.config.adaptive_threshold_warmup
+        if len(self._pi_var_warmup) < warmup_n:
+            self._pi_var_warmup.append(pi_variance)
+            # 收集满后立即计算
+            if len(self._pi_var_warmup) >= warmup_n:
+                mean_v = statistics.mean(self._pi_var_warmup)
+                std_v = (statistics.stdev(self._pi_var_warmup)
+                         if len(self._pi_var_warmup) > 1 else 0.0)
+                self._adaptive_beta = (
+                    mean_v + self.config.horizontal_split_z * std_v
+                )
+
+    def _get_horizontal_threshold(self) -> float:
+        """获取横向分裂阈值（洞见七）。
+
+        warmup 完成前使用绝对值 fallback，完成后使用自适应阈值。
+        """
+        if self._adaptive_beta is not None:
+            return self._adaptive_beta
+        return self.config.horizontal_split_beta
 
     def compute_pi_variance(self) -> float:
         """计算 PI 输出的时间方差（Phase 1 熵代理）。

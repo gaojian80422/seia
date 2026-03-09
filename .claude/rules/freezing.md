@@ -48,11 +48,11 @@
 
 | config.py 参数 | 绝对值 fallback | 自适应方案 | 默认值 |
 |----------------|----------------|-----------|--------|
-| `freeze_error_threshold` | 0.01 | `mean(error[0:warmup]) * freeze_relative_ratio` | ratio=0.05 |
-| `challenge_error_threshold` | 0.1 | `frozen_snapshot_error * challenge_relative_multiplier` | multiplier=10.0 |
-| `freeze_patience` | 50 | 保持绝对值（步数不需自适应） | 50 |
-| `challenge_patience` | 20 | 保持绝对值 | 20 |
-| `challenge_win_patience` | 30 | 保持绝对值 | 30 |
+| `freeze_error_threshold` | 0.05 | `mean(error[0:warmup]) * freeze_relative_ratio` | ratio=0.05 |
+| `challenge_error_threshold` | 0.15 | `frozen_snapshot_error * challenge_relative_multiplier` | multiplier=10.0 |
+| `freeze_patience` | 100 | 保持绝对值（步数不需自适应） | 100 |
+| `challenge_patience` | 50 | 保持绝对值 | 50 |
+| `challenge_win_patience` | 50 | 保持绝对值 | 50 |
 
 - 实现位置：`src/freezing.py:FreezingTracker` 和 `src/bifurcation.py:BifurcationTrigger`
 - config 字段：`adaptive_threshold_warmup=50`, `freeze_relative_ratio=0.05`, `challenge_relative_multiplier=10.0`
