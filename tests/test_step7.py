@@ -12,6 +12,9 @@ from src.config import SEIAConfig
 from src.node import SEIANode
 from src.data import MNISTGenerator
 from src.fm import FMTracker
+from src.bifurcation import BifurcationTrigger
+from src.freezing import FreezingTracker
+from src.vertical import VerticalChain
 
 
 # === 常量 ===
@@ -290,4 +293,133 @@ class TestSemanticWeightEffect:
         assert results[50.0] < results[1.0], (
             f"semantic_weight=50 的语义 MSE ({results[50.0]:.4f}) "
             f"应低于 weight=1 ({results[1.0]:.4f})"
+        )
+
+
+class TestSingleSeedGrowth:
+    """单种子生长验证：从一个节点自然生长，不预设多节点。
+
+    验证 SEIA 核心理念——从最小种子开始，通过预测编码学习，
+    误差平台触发纵向分裂加深结构，最终具备分类能力。
+    """
+
+    def test_seed_grows_and_classifies(self):
+        """单种子 → 多类训练 → 误差平台 → 纵向分裂 → 继续训练 → 准确率 > 随机。"""
+        torch.manual_seed(42)
+
+        config = make_config(
+            learning_rate=1e-3,
+            # 分裂参数：多类流误差波动大，alpha 需放宽（单域用 0.01）
+            vertical_split_alpha=0.2,
+            vertical_split_patience=15,
+            # 冻结暂不触发（高阈值），让分裂有机会
+            freeze_error_threshold=0.001,
+            freeze_patience=100,
+            # PI 监控
+            pi_variance_window=30,
+            horizontal_split_beta=10.0,  # 不触发横向分裂
+            # 纵向连接
+            vertical_scale_init=0.01,
+            vertical_scale_max=0.5,
+        )
+
+        # 单种子
+        seed_node = SEIANode(config)
+        chain = VerticalChain(seed_node, config)
+        bif_trigger = BifurcationTrigger(config)
+        fm_tracker = FMTracker(window_size=100)
+
+        gen = make_synthetic_gen(
+            block_size=10,
+            semantic_weight=50.0,
+            synthetic_n=100,
+            input_semantic_dropout=1.0,
+        )
+
+        mask = gen.get_mask(training=True)
+        split_count = 0
+        total_steps = 2500
+        conn_optimizer = None
+
+        for step in range(total_steps):
+            current, next_frame = gen.step()
+
+            if chain.depth == 1:
+                # 单节点模式
+                pred = seed_node.forward(current)
+                with torch.no_grad():
+                    pi = seed_node.encode(current)
+                err = seed_node.compute_prediction_error(pred, next_frame, mask=mask)
+                loss = seed_node.local_update(err)
+            else:
+                # 链式模式：母体 + 子代协同
+                pred, z_eff, v_errors = chain.forward_chain(current)
+                err_mother = seed_node.compute_prediction_error(
+                    pred, next_frame, mask=mask
+                )
+
+                # 合并 loss 一次 backward（母体 + 纵向连接）
+                total_loss = err_mother + sum(v_errors)
+                seed_node.optimizer.zero_grad()
+                conn_optimizer.zero_grad()
+                total_loss.backward()
+                seed_node.optimizer.step()
+                conn_optimizer.step()
+
+                # 子代独立更新：预测母体 PI 编码
+                child = chain.children[-1]
+                with torch.no_grad():
+                    z_target = seed_node.encode(next_frame)
+                    z_input = seed_node.encode(current)
+                z_child = child.encode(z_input)
+                child_pred = child.decode(z_child)
+                err_child = ((child_pred - z_target) ** 2).mean()
+                child.optimizer.zero_grad()
+                err_child.backward()
+                child.optimizer.step()
+
+                loss = err_mother.item()
+                with torch.no_grad():
+                    pi = seed_node.encode(current)
+
+            bif_trigger.record_step(loss, pi.detach())
+
+            # 纵向分裂检测（最多分裂 2 次，限制测试时间）
+            if split_count < 2 and step >= 50 and bif_trigger.should_split_vertical():
+                chain.add_child()
+                bif_trigger.reset_plateau()
+                conn_optimizer = torch.optim.Adam(
+                    chain.connections[-1].parameters(), lr=config.learning_rate
+                )
+                split_count += 1
+
+        # 评估分类准确率
+        correct = 0
+        total = 0
+        with torch.no_grad():
+            for c in range(10):
+                indices = (gen._labels == c).nonzero(as_tuple=True)[0]
+                for i in range(min(5, len(indices))):
+                    idx = indices[i].item()
+                    image = gen._images[idx]
+                    frame = gen._make_frame(image, c)
+                    if chain.depth == 1:
+                        pred = seed_node.forward(frame)
+                    else:
+                        pred, _, _ = chain.forward_chain(frame)
+                    pred_class = pred[PERCEPTION_WIDTH:].argmax().item()
+                    if pred_class == c:
+                        correct += 1
+                    total += 1
+
+        accuracy = correct / total
+
+        # 验证：结构确实生长了（至少分裂 1 次）
+        assert chain.depth >= 2, (
+            f"种子未分裂（depth={chain.depth}），分裂参数可能需要调整"
+        )
+        # 准确率应高于随机（10%）
+        assert accuracy >= 0.10, (
+            f"单种子生长准确率 {accuracy:.1%} 低于随机 10%，"
+            f"depth={chain.depth}, splits={split_count}"
         )

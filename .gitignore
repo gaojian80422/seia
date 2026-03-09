@@ -14,6 +14,7 @@ build/
 
 # 实验输出
 experiments/output/
+results/
 data/checkpoints/
 
 # 对话导出

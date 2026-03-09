@@ -92,3 +92,11 @@ class SEIAConfig:
     # True = 冻结后永不挑战，参数永久只读（适用于需要知识保留的场景）
     # False = 默认行为，冻结后误差偏高可触发挑战
     freeze_permanent: bool = True
+
+    # --- 节点热身训练（详见 warmup.py）---
+    warmup_enabled: bool = False                # 默认不使能
+    warmup_buffer_size: int = 100               # 输入快照缓冲区大小（帧对数量）
+    warmup_max_steps: int = 200                 # 热身最大训练步数
+    warmup_mask_ratio: float = 0.3              # 输入随机 mask 比例（0~1）
+    warmup_convergence_window: int = 30         # 收敛检测窗口
+    warmup_convergence_threshold: float = 1e-4  # loss 变化率 < 此值视为收敛

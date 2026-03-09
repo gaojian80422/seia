@@ -1,7 +1,7 @@
 # SEIA 项目进度
 
 ## 当前阶段
-**Phase 2 全部完成**。Phase 1（Step 0-3）+ Phase 2（Step 4-7）共 8 个 Step 全部验证通过。
+**Phase 2 全部完成**。Step 8（节点热身 + MNIST 持续生长）实验中。
 
 ## 当前状态
 - Step 0-3（Phase 1）全部验证通过
@@ -9,9 +9,10 @@
 - Step 5（变异原语 + FM 引导）验证通过：4/4 标准达成
 - Step 6（算子库）验证通过：5/5 标准达成
 - Step 7（MNIST 语义区域 + 掩码推理分类）验证通过：6/6 标准达成
-- 核心代码：`src/{config,data,node,fm,lateral,topology,bifurcation,freezing,vertical,mutation,operator_library}.py`
-- 实验脚本：`experiments/{step0_1d_shift,step1_rule110,step2_game_of_life,step3_heat_diffusion,step4_reaction_diffusion,step5_mutation,step6_operator_library,step7_mnist}.py`
-- 384 个测试全部通过（363 旧 + 21 新）
+- Step 8（节点热身 + MNIST 持续生长）实验完成，核心发现已记录
+- 核心代码：`src/{config,data,node,fm,lateral,topology,bifurcation,freezing,vertical,mutation,operator_library,warmup}.py`
+- 实验脚本：`experiments/{step0_1d_shift,step1_rule110,step2_game_of_life,step3_heat_diffusion,step4_reaction_diffusion,step5_mutation,step6_operator_library,step7_mnist,step8_mnist_growth}.py`
+- 400 个测试全部通过（384 旧 + 14 新 warmup + 2 额外）
 - 上次更新：2026-03-09
 
 ## Step 7 新增
@@ -43,6 +44,28 @@ block_size=100 导致最后训练类覆盖前类（准确率 10%）。解决：b
 node.py 等 8 个核心模块未修改。从确定性规则到统计模式的跨越，仍无需修改核心架构。
 
 详见 `devlog/step7-findings.md`。
+
+## Step 8 新增
+- `src/warmup.py` — 节点热身训练（**新建**）
+  - `InputSnapshotBuffer`：帧对快照缓冲区（deque，detach+clone）
+  - `apply_random_mask`：输入随机掩码（Bernoulli）
+  - `node_warmup`：热身训练 + 收敛检测 + 快速冻结
+- `src/config.py` — +6 个 warmup 字段（向后兼容，默认 `warmup_enabled=False`）
+- `experiments/step8_mnist_growth.py` — MNIST 持续生长实验（含曲线 + 架构图输出）
+- `tests/test_warmup.py` — 14 个单元测试
+
+## Step 8 关键发现
+
+### 纵向子代无法突破 PI 瓶颈（P1）
+母体 `Linear(794→8)` 冻结后，所有纵向子代 `Linear(8→8)` 无法提升分类准确率。充分训练（4200 步，77%）后冻结，9 个子代 → 77%，20 个子代 → 35%（早冻结时）。这是信息论硬约束：有损压缩一旦冻结，PI 空间内无法恢复丢失信息。与 Step 4（时序预测，子代改善 79.6%）形成对比。
+
+### 收敛检测参数敏感性（P2）
+MNIST 类切换噪声导致短窗口（300 步）误判收敛。需长窗口（≥2000 步）+ 高门槛才能区分"噪声波动"和"真正平台期"。
+
+### 核心模块零修改第六次验证（洞见九）
+node.py 等核心模块未修改。warmup.py 独立新模块。
+
+详见 `devlog/step8-findings.md`。
 
 ## Step 7 实验结果
 
