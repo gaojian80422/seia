@@ -49,6 +49,20 @@ allowed-tools: Read, Write, Edit, Bash, Glob, Grep, Agent, EnterPlanMode, ExitPl
    ```
 4. **实验中发现重要现象**：立即写入 `devlog/stepN-findings.md`，不攒到最后
 
+## 阶段 3.5：轻量架构审查
+
+测试全部通过后，对本次变更执行快速架构对齐检查：
+
+1. 列出本次新增/修改的 `src/` 文件
+2. 对每个文件检查：
+   - 命名是否符合 `coding-style.md` 术语规范
+   - 实现是否与 spec 对应章节一致
+   - 是否违反核心原则（禁止反向传播、PI 不可变等）
+3. 如发现偏差：修复后重跑测试
+4. 如无偏差：进入阶段 4
+
+注意：这是精简版审查（仅审查本次变更），非全量 `/review-architecture`。
+
 ## 阶段 4：运行实验
 
 1. 编写/修改实验脚本 `experiments/stepN_xxx.py`

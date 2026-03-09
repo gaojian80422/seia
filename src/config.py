@@ -67,3 +67,13 @@ class SEIAConfig:
     # --- Phase 2 新增：纵向连接（详见 spec §5.1）---
     vertical_scale_init: float = 0.01  # 缩放系数 s 初始值（"几乎不说话"）
     vertical_scale_max: float = 0.5  # s clamp 上限
+
+    # --- Step 5 新增：变异原语参数（详见 spec §7）---
+    mutation_fm_threshold: float = 1e-8  # FM 近零判定
+    mutation_stagnation_patience: int = 50  # FM 停滞触发步数
+    mutation_validation_steps: int = 50  # 变异后验证步数
+    mutation_deepen_hidden_width: int = 0  # 0 = 自动（pi_width）
+    mutation_widen_extra: int = 4  # 每次加宽神经元数
+    mutation_narrow_min_width: int = 4  # 最小宽度
+    mutation_narrow_percentile: float = 25.0  # 剪除百分位
+    mutation_activation_window: int = 100  # 激活追踪窗口
