@@ -5,8 +5,9 @@ Step 0: ShiftSequenceGenerator — 循环右移 one-hot 序列
 Step 1: Rule110Generator — Rule 110 细胞自动机
 Step 2: GameOfLifeGenerator — Conway's Game of Life
 Step 3: HeatDiffusionGenerator — 2D 热传导方程
+Step 4: ReactionDiffusionGenerator — Gray-Scott 反应扩散方程
 
-详见 testing rules: Phase 1 成功标准。
+详见 testing rules: Phase 1/2 成功标准。
 支持观察帧语义区域（详见 spec §14）。
 """
 import math
@@ -595,3 +596,239 @@ class HeatDiffusionGenerator:
         if boundary_value is not None:
             self.boundary_value = boundary_value
         self._validate_cfl()
+
+
+class ReactionDiffusionGenerator:
+    """Gray-Scott 反应扩散方程求解器。
+
+    PDE:
+      ∂u/∂t = Du ∇²u - uv² + F(1-u)
+      ∂v/∂t = Dv ∇²v + uv² - (F+k)v
+
+    参数 (F, k) 决定斑图类型（点状、条纹、迷宫、自复制）。
+    用于 Step 4 验证非线性学习 + 纵向分裂。
+    详见 spec §15.2 阶段二 Step 4、phase2.md。
+    """
+
+    # 参数组合预设（产生不同斑图类型）
+    PRESETS = {
+        "spots": {"F": 0.04, "k": 0.06},        # 自复制斑点（持续动态）
+        "maze": {"F": 0.035, "k": 0.065},        # 迷宫/条纹
+        "waves": {"F": 0.025, "k": 0.05},         # 波纹
+        "mitosis": {"F": 0.028, "k": 0.062},      # 细胞分裂
+    }
+
+    def __init__(
+        self,
+        height: int = 64,
+        width: int = 64,
+        Du: float = 0.16,
+        Dv: float = 0.08,
+        F: float = 0.04,
+        k: float = 0.06,
+        dt: float = 1.0,
+        dx: float = 1.0,
+        substeps: int = 10,
+    ):
+        """
+        Args:
+            height: 网格高度
+            width: 网格宽度
+            Du: u 的扩散系数
+            Dv: v 的扩散系数
+            F: 供给率（feed rate）
+            k: 衰减率（kill rate）
+            dt: 时间步长（每个子步）
+            dx: 空间步长
+            substeps: 每次 step() 执行的 Euler 子步数
+        """
+        self.height = height
+        self.width = width
+        self.Du = Du
+        self.Dv = Dv
+        self.F = F
+        self.k = k
+        self.dt = dt
+        self.dx = dx
+        self.substeps = substeps
+        self._validate_stability()
+
+        # 初始条件：全场 u=1, v=0（均匀稳态）
+        self._u = torch.ones(height, width)
+        self._v = torch.zeros(height, width)
+        self._step_count = 0
+
+    def _validate_stability(self) -> None:
+        """CFL 稳定性检查：max(Du, Dv) * dt / dx² < 0.25。"""
+        D_max = max(self.Du, self.Dv)
+        r = D_max * self.dt / (self.dx ** 2)
+        if r >= 0.25:
+            raise ValueError(
+                f"CFL 条件不满足: r = {r:.4f} >= 0.25。"
+                f"请减小 D*dt/dx²（当前 Du={self.Du}, Dv={self.Dv}, "
+                f"dt={self.dt}, dx={self.dx}）"
+            )
+
+    def reset(
+        self,
+        seed: int | None = None,
+        initial_condition: str = "center_seed",
+    ) -> None:
+        """重置到指定初始条件。
+
+        Args:
+            seed: 随机种子
+            initial_condition: "center_seed" / "random_seeds" / "stripe"
+        """
+        if seed is not None:
+            torch.manual_seed(seed)
+
+        self._u = torch.ones(self.height, self.width)
+        self._v = torch.zeros(self.height, self.width)
+
+        if initial_condition == "center_seed":
+            # 中心区域扰动
+            ch, cw = self.height // 2, self.width // 2
+            r = max(2, min(self.height, self.width) // 10)
+            self._u[ch - r:ch + r, cw - r:cw + r] = 0.5
+            self._v[ch - r:ch + r, cw - r:cw + r] = 0.25
+            # 加少量噪声打破对称
+            noise = torch.rand(2 * r, 2 * r) * 0.1
+            self._u[ch - r:ch + r, cw - r:cw + r] += noise - 0.05
+            self._v[ch - r:ch + r, cw - r:cw + r] += noise * 0.5
+
+        elif initial_condition == "random_seeds":
+            # 多个随机扰动点
+            n_seeds = torch.randint(3, 8, (1,)).item()
+            r = max(2, min(self.height, self.width) // 16)
+            for _ in range(n_seeds):
+                cy = torch.randint(r, self.height - r, (1,)).item()
+                cx = torch.randint(r, self.width - r, (1,)).item()
+                self._u[cy - r:cy + r, cx - r:cx + r] = 0.5
+                self._v[cy - r:cy + r, cx - r:cx + r] = 0.25
+                noise = torch.rand(2 * r, 2 * r) * 0.1
+                self._u[cy - r:cy + r, cx - r:cx + r] += noise - 0.05
+
+        elif initial_condition == "stripe":
+            # 条纹初始条件
+            stripe_w = max(2, self.width // 8)
+            for i in range(0, self.width, stripe_w * 2):
+                end = min(i + stripe_w, self.width)
+                self._u[:, i:end] = 0.5
+                self._v[:, i:end] = 0.25
+
+        else:
+            raise ValueError(f"未知初始条件: {initial_condition}")
+
+        self._u = self._u.clamp(0.0, 1.0)
+        self._v = self._v.clamp(0.0, 1.0)
+        self._step_count = 0
+
+    def _laplacian(self, field: torch.Tensor) -> torch.Tensor:
+        """周期边界 2D 拉普拉斯算子 ∇²。"""
+        up = field.roll(1, dims=0)
+        down = field.roll(-1, dims=0)
+        left = field.roll(1, dims=1)
+        right = field.roll(-1, dims=1)
+        return (up + down + left + right - 4 * field) / (self.dx ** 2)
+
+    def _euler_step(self) -> None:
+        """一步 Forward Euler 更新。"""
+        lap_u = self._laplacian(self._u)
+        lap_v = self._laplacian(self._v)
+        uv2 = self._u * self._v ** 2
+
+        du = self.Du * lap_u - uv2 + self.F * (1.0 - self._u)
+        dv = self.Dv * lap_v + uv2 - (self.F + self.k) * self._v
+
+        self._u = (self._u + self.dt * du).clamp(0.0, 1.0)
+        self._v = (self._v + self.dt * dv).clamp(0.0, 1.0)
+
+    def step(self) -> tuple[torch.Tensor, torch.Tensor]:
+        """前进一步（执行 substeps 次 Euler 子步），返回 (当前 u, 下一 u)。
+
+        预测目标是 u 场（活性物质浓度）。
+        """
+        current_u = self._u.clone()
+        for _ in range(self.substeps):
+            self._euler_step()
+        self._step_count += 1
+        return current_u, self._u.clone()
+
+    def get_frame(self) -> torch.Tensor:
+        """返回当前 u 场，形状 (height, width)。"""
+        return self._u.clone()
+
+    def get_v_frame(self) -> torch.Tensor:
+        """返回当前 v 场，形状 (height, width)。"""
+        return self._v.clone()
+
+    def get_view_2d(
+        self,
+        row: int,
+        col: int,
+        patch_h: int,
+        patch_w: int,
+    ) -> torch.Tensor:
+        """获取 2D 位置 (row, col) 节点的局部视野，展平返回。
+
+        与 HeatDiffusionGenerator.get_view_2d 接口一致。
+
+        Args:
+            row: 节点行索引
+            col: 节点列索引
+            patch_h: 视野高度
+            patch_w: 视野宽度
+
+        Returns:
+            形状 (patch_h * patch_w,) 的观察帧（连续值 [0,1]）
+        """
+        r_start = row * patch_h
+        c_start = col * patch_w
+        patch = self._u[r_start:r_start + patch_h, c_start:c_start + patch_w]
+        return patch.reshape(-1)
+
+    def generate_sequence(self, steps: int) -> torch.Tensor:
+        """生成连续多步的 u 场序列。
+
+        Args:
+            steps: 演化步数
+
+        Returns:
+            形状 (steps+1, height, width) 的张量
+        """
+        sequence = [self._u.clone()]
+        for _ in range(steps):
+            for _ in range(self.substeps):
+                self._euler_step()
+            sequence.append(self._u.clone())
+            self._step_count += 1
+        return torch.stack(sequence)
+
+    def set_parameters(
+        self,
+        F: float | None = None,
+        k: float | None = None,
+        Du: float | None = None,
+        Dv: float | None = None,
+    ) -> None:
+        """修改反应扩散参数（模拟环境漂移）。
+
+        改变 F/k 可导致斑图类型变化（如斑点→迷宫），
+        有效触发冻结节点的挑战。
+
+        Args:
+            F: 新的供给率
+            k: 新的衰减率
+            Du: 新的 u 扩散系数
+            Dv: 新的 v 扩散系数
+        """
+        if F is not None:
+            self.F = F
+        if k is not None:
+            self.k = k
+        if Du is not None:
+            self.Du = Du
+        if Dv is not None:
+            self.Dv = Dv
+        self._validate_stability()

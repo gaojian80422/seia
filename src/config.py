@@ -58,3 +58,12 @@ class SEIAConfig:
     challenge_patience: int = 50  # 持续高于阈值的步数
     challenge_win_margin: float = 0.1  # 挑战者误差低于冻结节点 10% 即胜出
     challenge_win_patience: int = 50  # 挑战者持续优于冻结节点的步数
+
+    # --- Phase 2 新增：自适应阈值（详见 phase2.md 阈值迁移方案）---
+    adaptive_threshold_warmup: int = 50  # warmup 步数，期间用绝对值 fallback
+    freeze_relative_ratio: float = 0.05  # 冻结阈值 = warmup_mean * ratio
+    challenge_relative_multiplier: float = 10.0  # 挑战阈值 = frozen_error * multiplier
+
+    # --- Phase 2 新增：纵向连接（详见 spec §5.1）---
+    vertical_scale_init: float = 0.01  # 缩放系数 s 初始值（"几乎不说话"）
+    vertical_scale_max: float = 0.5  # s clamp 上限

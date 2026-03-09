@@ -12,6 +12,7 @@ from src.node import SEIANode
 from src.lateral import LateralConnection
 from src.fm import FMTracker
 from src.freezing import FreezingTracker
+from src.vertical import VerticalChain
 
 
 class NodeSlot:
@@ -158,6 +159,7 @@ class NodeSlot2D:
     """2D 拓扑中的节点槽位。
 
     包含节点、FM 追踪器、冻结追踪器、以及与邻居的横向连接。
+    Phase 2 新增：可选的纵向链（VerticalChain）。
     """
 
     def __init__(
@@ -171,6 +173,8 @@ class NodeSlot2D:
         self.node = node
         self.fm_tracker = fm_tracker
         self.freezing_tracker = freezing_tracker
+        # Phase 2：纵向链（同一 Tile 内的纵向节点族，详见 spec §6）
+        self.vertical_chain: VerticalChain | None = None
 
 
 class Topology2D:
@@ -329,10 +333,38 @@ class Topology2D:
                 candidates.append((nr, nc))
         return candidates
 
+    def spawn_vertical(self, row: int, col: int) -> SEIANode:
+        """在指定位置触发纵向分裂，添加一个子代到纵向链。
+
+        首次调用时创建 VerticalChain。
+        详见 spec §4.1.1（纵向分裂）、§6（家族）。
+
+        Args:
+            row: 节点行索引
+            col: 节点列索引
+
+        Returns:
+            child: 新创建的子代节点
+        """
+        pos = (row, col)
+        assert pos in self.slots, f"位置 {pos} 无节点"
+        slot = self.slots[pos]
+
+        if slot.vertical_chain is None:
+            slot.vertical_chain = VerticalChain(
+                mother=slot.node, config=slot.node.config
+            )
+
+        return slot.vertical_chain.add_child()
+
     @property
     def node_count(self) -> int:
-        """当前节点数量。"""
-        return len(self.slots)
+        """当前节点数量（含纵向子代）。"""
+        count = len(self.slots)
+        for slot in self.slots.values():
+            if slot.vertical_chain is not None:
+                count += len(slot.vertical_chain.children)
+        return count
 
     @property
     def positions(self) -> list[tuple[int, int]]:

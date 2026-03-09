@@ -1,74 +1,74 @@
 # SEIA 项目进度
 
 ## 当前阶段
-Phase 1：PyTorch 纯算法验证。**Step 0-3 全部完成。**
+Phase 2 进行中。Phase 1（Step 0-3）已完成，**Step 4 已完成**。
 
 ## 当前状态
-- Step 0（1D 位移预测）验证通过：512 步训练，100% argmax 准确率，FM 为正
-- Step 1（Rule 110 横向分裂）验证通过：横向分裂触发、双节点协作训练、融合效果确认
-- Step 2（Game of Life 冻结 + 挑战）验证通过：冻结 + 规则漂移 + 挑战者胜出
-- Step 3（热传导方程）验证通过：连续值学习 + 冻结 + 扩散率漂移挑战 + 挑战者胜出
-- 核心代码：`src/{config,data,node,fm,lateral,topology,bifurcation,freezing}.py`
-- 实验脚本：`experiments/{step0_1d_shift,step1_rule110,step2_game_of_life,step3_heat_diffusion}.py`
-- 189 个测试全部通过
+- Step 0-3（Phase 1）全部验证通过
+- Step 4（反应扩散 + 纵向分裂）验证通过：5/5 标准达成
+- 核心代码：`src/{config,data,node,fm,lateral,topology,bifurcation,freezing,vertical}.py`
+- 实验脚本：`experiments/{step0_1d_shift,step1_rule110,step2_game_of_life,step3_heat_diffusion,step4_reaction_diffusion}.py`
+- 250 个测试全部通过（189 旧 + 61 新）
 - 上次更新：2026-03-09
 
-## Step 3 新增
-- `src/data.py:HeatDiffusionGenerator` — 2D 热传导 PDE 有限差分求解器
-  - 支持 Dirichlet/Neumann/周期边界
-  - 4 种初始条件（random/gaussian/multi_source/step）
-  - CFL 稳定性检查
-  - `set_diffusion_params()` 环境漂移（对标 GoL 的 `set_rule()`）
-- `experiments/step3_heat_diffusion.py` — 四阶段实验脚本
-- `tests/test_heat_diffusion.py` — 25 个数据生成器测试
-- `tests/test_step3.py` — 9 个集成测试
+## Step 4 新增
+- `src/data.py:ReactionDiffusionGenerator` — Gray-Scott 反应扩散方程求解器
+  - 参数预设（spots/maze/waves/mitosis）
+  - 3 种初始条件（center_seed/random_seeds/stripe）
+  - CFL 稳定性检查、clamp [0,1]
+  - `set_parameters()` 环境漂移
+- `src/vertical.py` — 纵向连接与链管理（**新建**）
+  - `VerticalConnection`：母体→子代预测误差交换，可学习 scale（初始 0.01）
+  - `VerticalChain`：多层纵向节点链，母体+子代列表+连接列表
+  - detach 保证局部学习：子代梯度不流向母体
+- `src/config.py` — 5 个新字段（向后兼容）
+  - `adaptive_threshold_warmup`, `freeze_relative_ratio`, `challenge_relative_multiplier`
+  - `vertical_scale_init`, `vertical_scale_max`
+- `src/topology.py` — `NodeSlot2D` 新增 `vertical_chain` 字段，`Topology2D.spawn_vertical()`
+- `experiments/step4_reaction_diffusion.py` — 五阶段实验（训练→分裂→链训练→漂移→挑战）
+- `tests/test_reaction_diffusion.py` — 31 个数据生成器测试
+- `tests/test_vertical.py` — 18 个纵向连接测试
+- `tests/test_step4.py` — 9 个集成测试 + 3 个端到端测试
 
-## 关键发现
+## Step 4 关键发现
 
-### Step 0: 预测接口带宽瓶颈
-8 维 PI 对 16 维 one-hot 存在固有重建误差（MSE ~0.028），argmax 100% 正确。
-这在 Step 1 中成功推动了横向分裂。
+### PI 压缩不构成瓶颈（验证洞见二）
+8:1 压缩的 8×8 Gray-Scott patch：单层 MLP 误差从 0.268 持续下降到 0.00002，无真正平台期。
+扩散型 PDE 在局部 patch 尺度上天然高冗余，PI 效率极高。
+Phase 1 洞见二预判"反应扩散非线性斑图信息密度高"在局部 patch 不成立。
 
-### Step 1: 融合公式方向修正
-原始残差修正 `z' = z + α*err_BA` 导致 alpha 爆炸（→1.2+），因为正 alpha 放大自身信号而非信息共享。
-修正为 `z' = z + α*err_AB`（A 接收自己对 B 的预测误差 = A 不知道的 B 的信息），加 clamp 限制。
-详见 `devlog/step1-findings.md`。
+### 纵向分裂触发策略
+平台检测（|Δε|/ε_avg < α）在平滑收敛时不触发——误差持续下降，无平台。
+方案：冻结条件满足时优先触发分裂（先尝试加深，再确认不需要）。
 
-### Step 1: 横向融合理论上限
-Rule 110 仅 1/16 边界信息可通过横向共享，实测融合改善 ~1.6%。
+### 纵向链训练可行
+分裂后误差先上升后恢复，最终改善 79.6%。
+scale 参数可能变负（母体反向利用子代信号）——可学习 scale 的设计合理性验证。
 
-### Step 2: GoL 上节点收敛极快
-4×4 视野的 GoL 局部规则简单，68 步即达冻结条件（误差 3e-5）。
-freeze_error_threshold 必须随任务复杂度调整。
+### 核心模块零修改（验证洞见九）
+`node.py`、`fm.py`、`freezing.py`、`bifurcation.py`、`lateral.py` 均未修改。
 
-### Step 2: 规则漂移有效触发挑战
-从 B3/S23 切换到 HighLife B36/S23 后，冻结节点误差跳到 ~0.16，15 步触发挑战。
-比纯重置初始状态有效得多（纯重置不改变规则，节点泛化性足以应对）。
+详见 `devlog/step4-findings.md`。
 
-### Step 2: 克隆+变异的挑战者快速适应
-挑战者仅 86 步胜出——旧知识大部分仍有效（B3/S23 规则不变），只需适应新增 B6 规则。
-详见 `devlog/step2-findings.md`。
+## Step 4 实验结果
 
-### Step 3: 8 维 PI 压缩连续值场效率极高
-MSE 低至 1.3e-5，远低于 Step 0 的 0.028（one-hot 编码瓶颈）。
-连续值场信息冗余度高（扩散平滑，相邻像素高度相关），PI 可高效压缩。
-
-### Step 3: 跨域适应零修改验证
-从二进制到连续值，无需修改任何核心模块（node/config/topology/lateral/bifurcation/freezing/fm）。
-验证了 spec §14 的设计目标——"任务类型由数据流定义，不由架构定义"。
-
-### Step 3: 热传导的稳态问题
-与 GoL 持续动态不同，热传导趋向均匀温度。需定期 reset 初始条件保持数据多样性。
-100 步 reset 间隔是好的折衷。详见 `devlog/step3-findings.md`。
+| 指标 | 值 |
+|------|------|
+| 非线性学习 | 0.268 → 0.000000 (>99%) |
+| 纵向分裂 | 步 162（冻结条件驱动） |
+| 链深度 | 2 |
+| 分裂后改善 | 79.6% |
+| 冻结 | 步 322 |
+| 挑战触发 | 漂移后 10 步 |
+| 挑战者胜出 | 漂移后 20 步 |
+| FM 正值比例 | 69.3% |
 
 ## 已解决的阻塞项
 
 ### #1 预测编码更新规则 → 局部梯度下降
-**决策**：`Δw = -lr × ∂(prediction_error²)/∂w`，逐节点局部计算，独立 optimizer。
 **代码**：`src/node.py:SEIANode.local_update()`
 
 ### #3 横向连接的数学定义 → spec §5.2.1
-**决策**：三步流程（独立预测 → 交换预测误差 → 残差修正融合）。
 **代码**：`src/lateral.py:LateralConnection`
 
 ### #4 FM 时间窗口 → 100 步
@@ -78,7 +78,6 @@ MSE 低至 1.3e-5，远低于 Step 0 的 0.028（one-hot 编码瓶颈）。
 **代码**：`src/bifurcation.py:BifurcationTrigger`
 
 ### #6 挑战胜出阈值 → Phase 1 预设
-**决策**：挑战者误差低于冻结节点 5%（challenge_win_margin=0.05），持续 15-50 步。
 **代码**：`src/freezing.py:FreezingTracker`
 
 ## 待解决问题（按优先级）
@@ -86,103 +85,31 @@ MSE 低至 1.3e-5，远低于 Step 0 的 0.028（one-hot 编码瓶颈）。
 ### Phase 2 待解决
 
 #### #7 生成代价 C_spawn 的值（spec §4.4）
-**行动**：设为等价于 100 训练步计算量的 FM 值。Phase 1 暂设为 0，Phase 2 需启用。
+**行动**：Phase 1 暂设为 0，Phase 2 需启用。
 
-#### #8 公共基金税率（spec §11.2）
-#### #9 FM 能量三维度完整实现（spec §9.2-9.3）
-#### #10 备份/持久化策略（spec §16）
-#### #11 变异到独立的边界（spec §7.5）
 #### #13 阈值自适应机制（methodology 洞见七）
-**行动**：Phase 2 将阈值从绝对值改为相对值（如"误差降到初始值的 N%"），或引入运行时统计自适应。
+**行动**：Step 4 已新增 config 字段，实验中已使用 warmup 均值计算自适应阈值。
 
 #### #14 数据新鲜度指标（methodology 洞见十）
-**行动**：趋稳态数据源需自动检测数据方差下降并触发环境刷新。
+**行动**：Step 4 实验中已实现新鲜度监控，但 Gray-Scott 未触发（未趋稳态到 10% 以下）。
 
 ## 已完成
-- [x] 项目初始化
-- [x] 设计文档 principles.md v3.1 + spec.md v3.1
-- [x] Claude Code 配置（rules、skills、agents）
-- [x] #2 方向约定统一（2026-03-08）
-- [x] 文档中文化与工作流重构（2026-03-08）
-- [x] #1 预测编码更新规则 → 局部梯度下降（2026-03-08）
-- [x] Step 0: 种子节点 + 1D 位移预测验证通过（2026-03-08）
-- [x] #3 横向连接数学定义 → spec §5.2.1（2026-03-08）
-- [x] #5 分裂触发阈值 → Phase 1 预设（2026-03-08）
-- [x] Step 1 准备：spec 更新 + 模块实现 + 97 测试通过（2026-03-08）
-- [x] Step 1 完成：多节点训练循环 + 横向分裂 + 融合公式修正 + 108 测试通过（2026-03-08）
-- [x] Step 2 完成：Game of Life + 冻结 + 规则漂移挑战 + 155 测试通过（2026-03-08）
-- [x] Step 3 完成：热传导方程 + 连续值跨域适应 + 冻结/挑战 + 189 测试通过（2026-03-09）
-- [x] Phase 1 方法论提炼：10 条洞见，2 条新增，6 条升级（2026-03-09）
+- [x] Phase 1 完成（Step 0-3，189 测试通过）
+- [x] Phase 1 方法论提炼：10 条洞见（2026-03-09）
+- [x] Step 4 完成：反应扩散 + 纵向分裂 + 冻结/挑战 + 250 测试通过（2026-03-09）
 
-## Phase 2 计划
+## 下一步：Step 5（变异原语）
 
-### 设计原则（来自 Phase 1 方法论提炼）
-- **数据复杂度与机制验证交替推进**：每个 Step 既引入新数据又验证新机制
-- **核心模块零修改优先**：新 Step 先假设无需改动，被迫修改说明架构缺陷（洞见九）
-- **阈值自适应**：Phase 2 开始将硬编码阈值迁移为相对值或运行时统计（洞见七）
-- **先算理论上限**：每个新机制实验前先估算天花板（洞见四）
-
-### Step 4：反应扩散方程 + 纵向分裂（spec §15.2 + §4.1.1）
-
-**数据**：Gray-Scott 反应扩散方程（非线性 PDE，产生图灵斑图）
-**新机制**：纵向分裂——单层 MLP 无法学会非线性动力学 → 触发加深
-**验证目标**：
-| 标准 | 条件 |
-|------|------|
-| 非线性学习 | MSE 显著下降 |
-| 纵向分裂触发 | 误差平台期触发加深 |
-| 多层改善 | 加深后误差进一步下降 |
-| 冻结 + 挑战 | 参数漂移后完整循环 |
-
-**实现要点**：
-- `src/data.py` 新增 `ReactionDiffusionGenerator`
-- `src/node.py` 支持纵向连接（母体→子代预测 + 子代→母体误差）
-- 纵向分裂训练循环（spec §5.1 缩放系数 s ≈ 0.01）
-- 需要更大的 PATCH（如 8×8=64 维）来增加单节点压力
-
-### Step 5：变异原语（spec §7.1-7.5）
-
-**数据**：复用 Step 4 或 GoL 大网格
+**数据**：复用 Step 4 Gray-Scott 或 GoL 大网格
 **新机制**：四种变异原语（加宽/缩窄/加深/减层）+ FM 引导选择
-**验证目标**：
-| 标准 | 条件 |
-|------|------|
-| 加宽改善 | 视野更大时加宽编码层提升 FM |
-| 缩窄有效 | 低活跃度神经元被移除，FM 不降 |
-| FM 引导 | FM 改善→保留，FM 恶化→回退 |
-| PI 宽度不变 | 所有变异后 PI 维度仍为 8 |
+**验证目标**：加宽改善、缩窄有效、FM 引导、PI 宽度不变
+**实现要点**：`src/mutation.py` + FM 验证循环
 
-**实现要点**：
-- `src/mutation.py` 实现四种原语
-- FM 验证循环：变异前快照 → 变异 → 训练 N 步 → 比较 FM → 保留/回退
+## Phase 2 路线图
 
-### Step 6：算子库 + 特征身份码（spec §8.2 + §12）
-
-**数据**：多环境切换（GoL + 热传导交替）
-**新机制**：冻结时入库 + 特征身份码检索 + 挑战者从算子库选取
-**验证目标**：
-| 标准 | 条件 |
-|------|------|
-| 冻结入库 | 冻结节点自动生成特征身份码并入库 |
-| 相似度检索 | 相似环境的算子被正确匹配 |
-| 从库挑战 | 环境剧变时从算子库选取挑战者（spec §8.3.4） |
-| 跨环境复用 | GoL 上冻结的算子在类似规则变体上复用有效 |
-
-### Step 7：MNIST + 语义区域（spec §15.2 阶段二）
-
-**数据**：MNIST 28×28 手写数字
-**新机制**：观察帧语义区域（分类标签）+ 掩码推理
-**验证目标**：
-| 标准 | 条件 |
-|------|------|
-| 分类推理 | 掩码语义区域后预测正确率 > 80% |
-| 统计模式适应 | 从确定性规则到统计模式的跨越 |
-| 多 Tile 协作 | 28×28 需要多个节点协作覆盖 |
-
-**重大转折**：从确定性规则（GoL/PDE）到统计模式（同一个"7"有无数种写法），系统必须从精确预测转向概率预测。
-
-### 远期规划（Phase 2 后）
-- 多模态融合（图像+文本）
-- 虚拟 Tile 带宽约束模拟（spec §20.2）
-- 饥荒协议验证（spec §20.2）
-- 涌现降级方案（spec §17 超时条件检查）
+| Step | 数据 | 新机制 | 状态 |
+|------|------|--------|------|
+| Step 4 | 反应扩散 | 纵向分裂 | **已完成** |
+| Step 5 | 复用 Step 4 | 变异原语 | 待开始 |
+| Step 6 | 多环境切换 | 算子库 | 待开始 |
+| Step 7 | MNIST | 语义区域 | 待开始 |
