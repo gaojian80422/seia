@@ -1,13 +1,13 @@
 #!/bin/bash
 # 检测是否需要运行 /distill-insights
 # 输出提醒文本（如需要）或空（不需要）
-# 检测逻辑：
-#   1. devlog/step*-findings.md 比 devlog/methodology.md 更新
-#   2. 新发现数量 >= 3（通过 git diff 统计新增的 "## 发现" 条目）
+# 检测逻辑（按优先级）：
+#   1. findings 有未提交的变更（正在写新发现）
+#   2. git 中 findings 最后提交晚于 methodology.md 最后提交
+#   3. findings 文件存在但 methodology.md 不存在
 
 PROJECT_ROOT="/root/gaojian/working/seia"
 METHODOLOGY="$PROJECT_ROOT/devlog/methodology.md"
-DEVLOG_DIR="$PROJECT_ROOT/devlog"
 
 # 如果 methodology.md 不存在，肯定需要
 if [ ! -f "$METHODOLOGY" ]; then
@@ -15,36 +15,38 @@ if [ ! -f "$METHODOLOGY" ]; then
     exit 0
 fi
 
-METH_MTIME=$(stat -c %Y "$METHODOLOGY" 2>/dev/null || echo 0)
+NEEDS_DISTILL=false
+REASONS=""
 
-# 检查是否有比 methodology.md 更新的 findings 文件
-NEWER_FILES=""
-NEWER_COUNT=0
-for f in "$DEVLOG_DIR"/step*-findings.md; do
-    [ -f "$f" ] || continue
-    FILE_MTIME=$(stat -c %Y "$f" 2>/dev/null || echo 0)
-    if [ "$FILE_MTIME" -gt "$METH_MTIME" ]; then
-        NEWER_FILES="$NEWER_FILES $(basename "$f")"
-        NEWER_COUNT=$((NEWER_COUNT + 1))
-    fi
-done
+# 检查 1: findings 有未提交的变更
+UNSTAGED=$(git -C "$PROJECT_ROOT" diff --name-only -- "devlog/step*-findings.md" 2>/dev/null)
+STAGED=$(git -C "$PROJECT_ROOT" diff --cached --name-only -- "devlog/step*-findings.md" 2>/dev/null)
+UNTRACKED=$(git -C "$PROJECT_ROOT" ls-files --others --exclude-standard -- "devlog/step*-findings.md" 2>/dev/null)
 
-# 通过 git 检查 devlog/ 中未被 methodology.md 反映的提交数
-METH_LAST_COMMIT=$(git -C "$PROJECT_ROOT" log -1 --format="%H" -- devlog/methodology.md 2>/dev/null)
-if [ -n "$METH_LAST_COMMIT" ]; then
-    NEW_DEVLOG_COMMITS=$(git -C "$PROJECT_ROOT" log --oneline "$METH_LAST_COMMIT"..HEAD -- "devlog/step*-findings.md" 2>/dev/null | wc -l)
-else
-    NEW_DEVLOG_COMMITS=0
+if [ -n "$UNSTAGED" ] || [ -n "$STAGED" ] || [ -n "$UNTRACKED" ]; then
+    NEEDS_DISTILL=true
+    CHANGED_FILES=$(echo "$UNSTAGED $STAGED $UNTRACKED" | tr ' ' '\n' | sort -u | xargs)
+    REASONS="$REASONS\n  - findings 有未提交的变更: $CHANGED_FILES"
 fi
 
-# 决策
-if [ "$NEWER_COUNT" -gt 0 ] || [ "$NEW_DEVLOG_COMMITS" -gt 0 ]; then
+# 检查 2: git 提交时间比较（可靠，不受文件系统 mtime 影响）
+METH_COMMIT_TIME=$(git -C "$PROJECT_ROOT" log -1 --format="%ct" -- devlog/methodology.md 2>/dev/null || echo 0)
+FINDINGS_COMMIT_TIME=$(git -C "$PROJECT_ROOT" log -1 --format="%ct" -- "devlog/step*-findings.md" 2>/dev/null || echo 0)
+
+if [ "$FINDINGS_COMMIT_TIME" -gt "$METH_COMMIT_TIME" ] 2>/dev/null; then
+    NEEDS_DISTILL=true
+    # 找出哪些 findings 在 methodology 之后有提交
+    METH_LAST_COMMIT=$(git -C "$PROJECT_ROOT" log -1 --format="%H" -- devlog/methodology.md 2>/dev/null)
+    if [ -n "$METH_LAST_COMMIT" ]; then
+        NEW_COMMITS=$(git -C "$PROJECT_ROOT" log --oneline "$METH_LAST_COMMIT"..HEAD -- "devlog/step*-findings.md" 2>/dev/null)
+        COMMIT_COUNT=$(echo "$NEW_COMMITS" | grep -c . 2>/dev/null || echo 0)
+        REASONS="$REASONS\n  - devlog/ 有 $COMMIT_COUNT 个提交晚于 methodology.md 最后更新"
+    fi
+fi
+
+# 输出
+if [ "$NEEDS_DISTILL" = true ]; then
     echo "[distill-insights 提醒] 检测到未提炼的实验发现："
-    if [ "$NEWER_COUNT" -gt 0 ]; then
-        echo "  - $NEWER_COUNT 个 findings 文件比 methodology.md 更新:$NEWER_FILES"
-    fi
-    if [ "$NEW_DEVLOG_COMMITS" -gt 0 ]; then
-        echo "  - devlog/ 有 $NEW_DEVLOG_COMMITS 个新提交未反映到 methodology.md"
-    fi
+    echo -e "$REASONS"
     echo "  → 建议运行 /distill-insights 提炼方法论洞见"
 fi
