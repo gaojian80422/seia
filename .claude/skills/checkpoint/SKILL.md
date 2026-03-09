@@ -24,11 +24,17 @@ allowed-tools: Read, Write, Edit, Bash, Glob
 - 如果是跨 Step 的通用发现，写入 `devlog/decision-{topic}.md`
 - 每条发现包含：现象、分析、意义、后续行动
 
-## 3. 更新 PROGRESS.md
+## 3. 更新项目文档
 
+**PROGRESS.md**：
 - 刷新"当前状态"部分
 - 更新"待解决问题"（新增/已解决）
 - 确保"下一步行动"准确
+
+**MEMORY.md**（`/root/.claude/projects/-root-gaojian-working-seia/memory/MEMORY.md`）：
+- 更新项目状态（当前 Step、测试数量等）
+- 如有新的关键技术经验，添加到对应章节
+- 保持简洁，避免与 PROGRESS.md 重复
 
 ## 4. 自动触发方法论提炼
 
