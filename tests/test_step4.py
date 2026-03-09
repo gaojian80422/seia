@@ -259,6 +259,7 @@ class TestStep4Functional:
         # 使用中心 patch (3,3)，那里有反应扩散动态
         ROW, COL = 3, 3
         config = make_config(
+            freeze_permanent=False,
             freeze_error_threshold=0.05,
             freeze_patience=20,
             challenge_error_threshold=0.06,
@@ -323,6 +324,7 @@ class TestStep4EndToEnd:
         """完整流程：训练→平台→分裂→继续训练→冻结→漂移→挑战。"""
         torch.manual_seed(42)
         config = make_config(
+            freeze_permanent=False,
             freeze_error_threshold=0.03,
             freeze_patience=30,
             challenge_error_threshold=0.1,

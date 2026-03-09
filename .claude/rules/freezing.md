@@ -1,4 +1,13 @@
-# 冻结与原地挑战规则（详见 spec §8）
+# 冻结规则（详见 spec §8）
+
+## 设计原则：永久冻结
+
+**冻结即永久**。节点一旦冻结，参数永久只读，不再接受挑战。
+
+- `freeze_permanent=True` 是全局默认值
+- 冻结的知识通过算子库保存和复用，而非通过挑战替换
+- 挑战机制（spec §8.3）代码保留但默认关闭，留待合适时机考察验证
+- 需要挑战功能的场景须显式传 `freeze_permanent=False`
 
 ## 冻结条件（spec §8.1）
 - 预测误差连续低于 `freeze_error_threshold` 持续 `freeze_patience` 步
@@ -9,34 +18,28 @@
 - 冻结时一次性快照 PI 层的稳态输出模式
 - 用于算子库相似度检索
 
-## 原地挑战（spec §8.3）
+## 原地挑战（spec §8.3，默认关闭）
+
+挑战机制已实现但默认不启用（`freeze_permanent=True`）。以下为机制设计，留待后续验证。
+
 - **触发**：冻结节点误差持续高于 `challenge_error_threshold` 达 `challenge_patience` 步
 - **挑战者来源**：克隆冻结节点 + 变异（μ=0.1, σ=0.01）
 - **比较方式**：同输入，冻结节点推理 + 挑战者训练
 - **胜出条件**：挑战者误差持续低于冻结节点 `challenge_win_margin` 比例，达 `challenge_win_patience` 步
 - **胜出后**：挑战者替换冻结节点，状态重置为 ACTIVE
+- 挑战者来源选择（洞见五，Step 6 实现）：
+  - 误差轻微上升 → 克隆+变异
+  - 误差剧烈飙升 → 从算子库检索
+  - 库中无足够相似算子 → 退回克隆+变异
 
 ## 实现
 - `src/freezing.py`：`FreezingTracker`（逐节点状态机）+ `NodeState` 枚举
-- 三态：ACTIVE → FROZEN → CHALLENGED → (ACTIVE 或 FROZEN)
-- `src/config.py`：冻结/挑战相关参数
-
-## 挑战触发的语义澄清（Step 2-6 验证）
-- spec §8.3.1"FM 信号触发"：指环境变化导致冻结节点误差上升的信号
-- 实际触发条件：`prediction_error > challenge_error_threshold`
-- 环境漂移（规则变化/参数变化）是有效的间接触发方式
-- **注意**：漂移有效性取决于数据状态——GoL 稳态对规则变化不敏感（洞见五 Step 6 补充）
-- 挑战者来源选择（洞见五，Step 6 实现）：
-  - 误差轻微上升（< frozen_error × `challenge_dramatic_multiplier`）→ 克隆+变异
-  - 误差剧烈飙升（> frozen_error × `challenge_dramatic_multiplier`）→ 从算子库检索
-  - 库中无足够相似算子（< `library_similarity_threshold`）→ 退回克隆+变异
-  - **Step 6 发现**：GoL 规则切换+数据重置的误差跳升通常 15-30 倍，multiplier=3.0 下全部走库检索
-- 挑战来源记录：`FreezingTracker.challenger_source`（"clone_mutate" 或 "library:op_XXXX"）
+- `src/config.py`：`freeze_permanent=True`（默认永久冻结）
+- 挑战相关代码保留在 `FreezingTracker` 中，`freeze_permanent=False` 时激活
 
 ## 算子库集成（Step 6，详见 spec §12）
 - 冻结时可选自动入库：`freeze(operator_library=lib)` → 返回 operator_id
 - 记录 `frozen_snapshot_error`：用于挑战来源决策
-- 挑战完成时可选标记：`complete_challenge(operator_library=lib, frozen_operator_id=id)` → 旧算子标记 SUPERSEDED
 - **特征身份码局限**（洞见十四）：PI 编码只在同源节点间可比，跨源检索需功能性指标
 
 ## 阈值自适应策略（洞见七）

@@ -4,17 +4,15 @@ Step 7 实验：MNIST 语义区域 + 掩码推理分类。
 验证 spec §14 的观察帧语义区域 + 掩码推理能否实现分类。
 核心挑战：794→8→794 极端压缩，MSE 中标签仅占 1.3%。
 
-四阶段实验设计：
-  Phase A (500 步): 单类 warmup，验证基础学习
-  Phase B (5000 步): 10 类流式训练（block=10, lr=5e-4），测量准确率
-  Phase C (5000 步): 彻底冻结 + 每类专用节点集成
+四阶段实验设计（单种子生长，永不归零）：
+  Phase A (500 步): 单节点种子 warmup，单类训练验证基础学习
+  Phase B (5000 步): 继续 Phase A 节点，10 类流式训练（block=10, lr=5e-4）
+  Phase C: 从 Phase B 通才节点克隆 → 每类单独特化 300 步 → 彻底冻结
   Phase D (测试集评估): 混淆矩阵
 
-关键发现（诊断迭代）：
-- block_size=100 导致灾难性遗忘（最后类覆盖前类，准确率 10%）
-- block_size=10 + lr=5e-4 解决遗忘（类快速轮转，72.5%）
-- input_semantic_dropout=1.0 消除训练/推理分布偏移
-- 彻底冻结（freeze_permanent）保护单类知识不被后续覆盖
+设计原则：
+- 永不归零：Phase B 继承 Phase A 节点，Phase C 从 Phase B 克隆
+- 彻底冻结（freeze_permanent=True 默认）保护单类知识不被后续覆盖
 
 运行：bash -c 'source /root/gaojian/seia_env/enable && python3 experiments/step7_mnist.py'
 """
@@ -169,7 +167,7 @@ def main():
     acc_a, _ = evaluate_accuracy(node_a, gen_a, n_per_class=50)
     print(f"\n  Phase A 单类准确率（类 0 推理）: {acc_a:.1%}")
 
-    # ===== Phase B: 10 类流式训练 =====
+    # ===== Phase B: 10 类流式训练（继续 Phase A 节点，永不归零）=====
     # 关键参数：block_size=10 防止灾难性遗忘，lr=5e-4 平衡学习/遗忘
     print_separator("Phase B: 10 类流式训练（5000 步，bs=10, lr=5e-4, sw=50）")
 
@@ -178,8 +176,14 @@ def main():
         observation_frame_width=FRAME_WIDTH,
         learning_rate=5e-4,
     )
+    # 从 Phase A 继续演化（永不归零）：继承参数，降低学习率
     node_b = SEIANode(config_b)
     move_node_to_device(node_b, DEVICE)
+    saved_state = node_a.get_state()
+    # 加载到同设备的节点，然后重建 optimizer 以使用新 lr
+    node_b.load_state(saved_state)
+    all_params = list(node_b.encoder.parameters()) + list(node_b.decoder.parameters())
+    node_b.optimizer = torch.optim.Adam(all_params, lr=config_b.learning_rate)
 
     gen_b = MNISTGenerator(
         block_size=10,
@@ -201,20 +205,27 @@ def main():
             spike_count += 1
     print(f"\n  类切换误差尖峰: ~{spike_count} 次（bs=10，每 10 步切换）")
 
-    # ===== Phase C: 彻底冻结 + 每类专用节点 =====
-    print_separator("Phase C: 彻底冻结 + 每类专用节点集成")
+    # ===== Phase C: 从通才节点克隆 + 单类特化 + 彻底冻结 =====
+    # 每个类节点从 Phase B 的通才节点克隆（继承已学知识），再单类特化后冻结
+    print_separator("Phase C: 克隆通才节点 → 单类特化 → 彻底冻结")
 
     frozen_nodes: dict[int, tuple[SEIANode, torch.Tensor]] = {}
+    generalist_state = node_b.get_state()  # Phase B 通才节点的状态快照
 
     for cls in range(10):
         config_c = SEIAConfig(
             prediction_interface_width=PI_WIDTH,
             observation_frame_width=FRAME_WIDTH,
             learning_rate=1e-3,
-            freeze_permanent=True,
         )
+        # 从通才节点克隆（继承 Phase B 的知识，而非从零开始）
         node_c = SEIANode(config_c)
         move_node_to_device(node_c, DEVICE)
+        node_c.load_state(generalist_state)
+        # 重建 optimizer 以使用新 lr
+        all_params_c = list(node_c.encoder.parameters()) + list(node_c.decoder.parameters())
+        node_c.optimizer = torch.optim.Adam(all_params_c, lr=config_c.learning_rate)
+
         gen_c = MNISTGenerator(
             block_size=600,
             train=True,
@@ -243,7 +254,7 @@ def main():
 
         mean_pi = pi_accum / max(n_pi, 1)
 
-        # 彻底冻结
+        # 彻底冻结（默认 freeze_permanent=True）
         tracker = FreezingTracker(config_c)
         tracker.freeze(node_c, mean_pi.cpu())
         frozen_nodes[cls] = (node_c, mean_pi)

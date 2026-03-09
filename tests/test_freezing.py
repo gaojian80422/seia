@@ -96,7 +96,7 @@ class TestChallengeBasic:
 
     def test_no_challenge_when_active(self):
         """活跃节点不触发挑战。"""
-        config = SEIAConfig()
+        config = SEIAConfig(freeze_permanent=False)
         tracker = FreezingTracker(config)
         for _ in range(200):
             tracker.record_step(0.5)
@@ -105,6 +105,7 @@ class TestChallengeBasic:
     def test_no_challenge_with_low_error(self):
         """冻结后低误差不触发挑战。"""
         config = SEIAConfig(
+            freeze_permanent=False,
             challenge_error_threshold=0.15,
             challenge_patience=10,
         )
@@ -119,6 +120,7 @@ class TestChallengeBasic:
     def test_challenge_triggered_by_high_error(self):
         """冻结后高误差持续触发挑战。"""
         config = SEIAConfig(
+            freeze_permanent=False,
             challenge_error_threshold=0.15,
             challenge_patience=10,
         )
@@ -132,7 +134,7 @@ class TestChallengeBasic:
 
     def test_challenger_created_from_frozen(self):
         """挑战者从冻结节点克隆+变异。"""
-        config = SEIAConfig()
+        config = SEIAConfig(freeze_permanent=False)
         node = SEIANode(config)
         tracker = FreezingTracker(config)
         tracker.freeze(node, torch.randn(config.prediction_interface_width))
@@ -157,6 +159,7 @@ class TestChallengeBasic:
     def test_challenger_wins(self):
         """挑战者持续优于冻结节点 → 胜出。"""
         config = SEIAConfig(
+            freeze_permanent=False,
             challenge_win_margin=0.1,
             challenge_win_patience=5,
         )
@@ -175,6 +178,7 @@ class TestChallengeBasic:
     def test_challenger_loses(self):
         """挑战者未持续优于 → 不胜出。"""
         config = SEIAConfig(
+            freeze_permanent=False,
             challenge_win_margin=0.1,
             challenge_win_patience=5,
         )
@@ -193,7 +197,7 @@ class TestChallengeBasic:
 
     def test_complete_challenge_success(self):
         """挑战成功：节点替换。"""
-        config = SEIAConfig()
+        config = SEIAConfig(freeze_permanent=False)
         node = SEIANode(config)
         tracker = FreezingTracker(config)
         tracker.freeze(node, torch.randn(config.prediction_interface_width))
@@ -206,7 +210,7 @@ class TestChallengeBasic:
 
     def test_complete_challenge_failure(self):
         """挑战失败：回到冻结。"""
-        config = SEIAConfig()
+        config = SEIAConfig(freeze_permanent=False)
         node = SEIANode(config)
         tracker = FreezingTracker(config)
         tracker.freeze(node, torch.randn(config.prediction_interface_width))
@@ -308,6 +312,7 @@ class TestChallengeSourceStrategy:
         from src.operator_library import OperatorLibrary
 
         config = SEIAConfig(
+            freeze_permanent=False,
             challenge_source_strategy=strategy,
             challenge_dramatic_multiplier=3.0,
             library_similarity_threshold=0.0,
@@ -359,6 +364,7 @@ class TestChallengeSourceStrategy:
         from src.operator_library import OperatorLibrary
 
         config = SEIAConfig(
+            freeze_permanent=False,
             challenge_source_strategy="library_first",
             library_similarity_threshold=0.99,  # 极高阈值，确保匹配不到
         )
@@ -389,7 +395,7 @@ class TestChallengeSourceStrategy:
 
     def test_library_first_no_library_provided(self):
         """library_first 策略：未提供库时退回 clone_mutate。"""
-        config = SEIAConfig(challenge_source_strategy="library_first")
+        config = SEIAConfig(freeze_permanent=False, challenge_source_strategy="library_first")
         node = SEIANode(config)
         tracker = FreezingTracker(config)
         pi = torch.randn(config.prediction_interface_width)
@@ -403,6 +409,7 @@ class TestChallengeSourceStrategy:
         from src.operator_library import OperatorLibrary
 
         config = SEIAConfig(
+            freeze_permanent=False,
             challenge_source_strategy="library_first",
             library_similarity_threshold=0.0,
         )
@@ -470,8 +477,22 @@ class TestPermanentFreeze:
         for p in node.decoder.parameters():
             assert not p.requires_grad
 
-    def test_default_is_not_permanent(self):
-        """默认配置 freeze_permanent=False，挑战正常工作。"""
+    def test_default_is_permanent(self):
+        """默认配置 freeze_permanent=True，挑战被阻止。"""
+        config = SEIAConfig(
+            challenge_error_threshold=0.15,
+            challenge_patience=10,
+        )
+        node = SEIANode(config)
+        tracker = FreezingTracker(config)
+        tracker.freeze(node, torch.randn(config.prediction_interface_width))
+
+        for _ in range(10):
+            tracker.record_step(0.3)
+        assert not tracker.should_challenge()
+
+    def test_explicit_non_permanent_allows_challenge(self):
+        """显式 freeze_permanent=False 时挑战正常工作。"""
         config = SEIAConfig(
             freeze_permanent=False,
             challenge_error_threshold=0.15,

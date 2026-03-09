@@ -166,6 +166,7 @@ class TestStep3Functional:
     def test_challenge_after_diffusion_drift(self):
         """扩散率漂移 + 边界变化后冻结节点误差升高。"""
         config = make_config(
+            freeze_permanent=False,
             freeze_error_threshold=0.10,
             freeze_patience=10,
             challenge_error_threshold=0.03,
@@ -211,6 +212,7 @@ class TestStep3Functional:
     def test_challenge_cycle_complete(self):
         """完整挑战循环：冻结 → 漂移 → 挑战 → 挑战者训练 → 胜出替换。"""
         config = make_config(
+            freeze_permanent=False,
             freeze_error_threshold=0.10,
             freeze_patience=5,
             challenge_error_threshold=0.08,
@@ -288,6 +290,7 @@ class TestStep3EndToEnd:
         """完整流程：训练 → 冻结 → 扩散漂移 → 挑战 → 替换。"""
         torch.manual_seed(42)
         config = make_config(
+            freeze_permanent=False,
             learning_rate=5e-3,
             freeze_error_threshold=0.05,
             freeze_patience=40,

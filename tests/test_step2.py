@@ -182,6 +182,7 @@ class TestStep2Functional:
     def test_challenge_after_environment_shift(self):
         """环境变化后冻结节点误差升高触发挑战。"""
         config = make_config(
+            freeze_permanent=False,
             freeze_error_threshold=0.30,
             freeze_patience=10,
             challenge_error_threshold=0.12,  # GoL 二值数据 MSE 上限 ~0.25，用较低阈值
@@ -222,6 +223,7 @@ class TestStep2Functional:
     def test_challenge_cycle_complete(self):
         """完整挑战循环：冻结 → 挑战 → 挑战者训练 → 胜出替换。"""
         config = make_config(
+            freeze_permanent=False,
             freeze_error_threshold=0.30,
             freeze_patience=5,
             challenge_error_threshold=0.20,
@@ -338,6 +340,7 @@ class TestStep2EndToEnd:
         """完整流程：训练 → 冻结 → 环境变化 → 挑战 → 替换。"""
         torch.manual_seed(42)
         config = make_config(
+            freeze_permanent=False,
             freeze_error_threshold=0.25,
             freeze_patience=30,
             challenge_error_threshold=0.12,  # GoL 二值数据，用较低挑战阈值

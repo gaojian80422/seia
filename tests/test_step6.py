@@ -136,7 +136,7 @@ class TestChallengerSourceSelection:
 
     def test_clone_mutate_when_no_library(self):
         """无库时始终克隆+变异。"""
-        config = make_config()
+        config = make_config(freeze_permanent=False)
         node = SEIANode(config)
         tracker = FreezingTracker(config)
         tracker.freeze(node, torch.randn(PI_WIDTH), frozen_error=0.01)
@@ -147,7 +147,7 @@ class TestChallengerSourceSelection:
 
     def test_clone_mutate_on_mild_error(self):
         """误差轻微上升 → 克隆+变异（即使有库）。"""
-        config = make_config(challenge_dramatic_multiplier=3.0)
+        config = make_config(freeze_permanent=False, challenge_dramatic_multiplier=3.0)
         node = SEIANode(config)
         tracker = FreezingTracker(config)
         lib = OperatorLibrary()
@@ -169,6 +169,7 @@ class TestChallengerSourceSelection:
     def test_library_on_dramatic_error(self):
         """误差剧烈飙升 → 从库检索。"""
         config = make_config(
+            freeze_permanent=False,
             challenge_dramatic_multiplier=3.0,
             library_similarity_threshold=0.0,  # 放宽阈值
         )
@@ -195,6 +196,7 @@ class TestChallengerSourceSelection:
     def test_fallback_when_library_empty(self):
         """库为空时退回克隆+变异。"""
         config = make_config(
+            freeze_permanent=False,
             challenge_dramatic_multiplier=3.0,
             library_similarity_threshold=0.0,
         )
@@ -214,6 +216,7 @@ class TestChallengerSourceSelection:
     def test_fallback_when_no_similar(self):
         """库中无足够相似算子时退回克隆+变异。"""
         config = make_config(
+            freeze_permanent=False,
             challenge_dramatic_multiplier=3.0,
             library_similarity_threshold=0.9,  # 严格阈值
         )
@@ -238,6 +241,7 @@ class TestChallengerSourceSelection:
     def test_library_challenger_is_trainable(self):
         """从库恢复的挑战者可以训练。"""
         config = make_config(
+            freeze_permanent=False,
             challenge_dramatic_multiplier=3.0,
             library_similarity_threshold=0.0,
         )
@@ -271,7 +275,7 @@ class TestCompleteChallengeWithLibrary:
 
     def test_superseded_on_success(self):
         """挑战成功：旧算子标记为 SUPERSEDED。"""
-        config = make_config()
+        config = make_config(freeze_permanent=False)
         node = SEIANode(config)
         tracker = FreezingTracker(config)
         lib = OperatorLibrary()
@@ -296,7 +300,7 @@ class TestCompleteChallengeWithLibrary:
 
     def test_no_superseded_on_failure(self):
         """挑战失败：算子保持 ACTIVE。"""
-        config = make_config()
+        config = make_config(freeze_permanent=False)
         node = SEIANode(config)
         tracker = FreezingTracker(config)
         lib = OperatorLibrary()
@@ -321,7 +325,7 @@ class TestCompleteChallengeWithLibrary:
 
     def test_complete_without_library(self):
         """complete_challenge 不传库参数保持原有行为。"""
-        config = make_config()
+        config = make_config(freeze_permanent=False)
         node = SEIANode(config)
         tracker = FreezingTracker(config)
         tracker.freeze(node, torch.randn(PI_WIDTH))
@@ -334,7 +338,7 @@ class TestCompleteChallengeWithLibrary:
 
     def test_state_reset_after_successful_challenge(self):
         """挑战成功后状态正确重置。"""
-        config = make_config()
+        config = make_config(freeze_permanent=False)
         node = SEIANode(config)
         tracker = FreezingTracker(config)
 
@@ -369,7 +373,7 @@ class TestRegressionCompatibility:
 
     def test_start_challenge_backward_compat(self):
         """start_challenge() 不带新参数保持旧行为。"""
-        config = make_config()
+        config = make_config(freeze_permanent=False)
         node = SEIANode(config)
         tracker = FreezingTracker(config)
         tracker.freeze(node, torch.randn(PI_WIDTH))
@@ -381,7 +385,7 @@ class TestRegressionCompatibility:
 
     def test_complete_challenge_backward_compat(self):
         """complete_challenge() 不带新参数保持旧行为。"""
-        config = make_config()
+        config = make_config(freeze_permanent=False)
         node = SEIANode(config)
         tracker = FreezingTracker(config)
         tracker.freeze(node, torch.randn(PI_WIDTH))
@@ -395,6 +399,7 @@ class TestRegressionCompatibility:
     def test_full_freeze_challenge_cycle(self):
         """完整冻结→挑战→胜出循环（不用库）。"""
         config = make_config(
+            freeze_permanent=False,
             freeze_patience=5,
             challenge_patience=5,
             challenge_win_patience=5,
@@ -481,6 +486,7 @@ class TestGoLIntegration:
     def test_environment_switch_challenge(self):
         """环境切换触发挑战，验证来源选择。"""
         config = make_config(
+            freeze_permanent=False,
             freeze_error_threshold=0.2,
             freeze_patience=10,
             challenge_error_threshold=0.2,
