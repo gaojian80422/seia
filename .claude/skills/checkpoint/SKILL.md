@@ -47,10 +47,19 @@ bash /root/gaojian/working/seia/.claude/hooks/check-distill-needed.sh
 - 检测脚本无输出但本次有 1-2 条新发现
 - 不确定发现是否足够成熟
 
-## 5. 确认输出
+## 5. 自动提交
+
+将所有变更提交到 git 并推送：
+- `git add` 本次修改的文件（`devlog/`、`PROGRESS.md` 及其他更新的文档）
+- 提交信息格式：`checkpoint：<简要描述保存的内容>`
+- 提交后 `git push`
+- 注意：如果 step 4 自动触发了 `/distill-insights`，其变更会包含在同一次或紧接的提交中
+
+## 6. 确认输出
 
 告知用户：
 - 保存了哪些发现（列表）
 - 更新了哪些文件
 - 是否自动执行了 `/distill-insights`（附理由）
+- 提交哈希
 - 如果没有新发现需要保存，也明确说明

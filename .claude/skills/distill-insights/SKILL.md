@@ -4,7 +4,7 @@ description: |
   从实验发现中提炼方法论和哲学层面的经验教训，更新 devlog/methodology.md。
   TRIGGER 主动提议触发: (1) 完成一个 Step 后; (2) devlog 新增 3+ 条发现后; (3) 某个 principles.md 原则被验证或证伪时; (4) /clear 前如有未提炼的发现。
   用户也可显式调用 /distill-insights。
-allowed-tools: Read, Write, Edit, Glob, Grep
+allowed-tools: Read, Write, Edit, Glob, Grep, Bash
 ---
 
 # 提炼方法论洞见
@@ -60,9 +60,17 @@ allowed-tools: Read, Write, Edit, Glob, Grep
 - 如果某条提炼在多个 Step 中反复出现，升级为"多次验证"
 - 删除被后续发现推翻的旧提炼
 
-### 5. 汇报
+### 5. 自动提交
+
+将所有变更提交到 git 并推送：
+- `git add` 本次修改的文件（`devlog/methodology.md` 及其他更新的文档）
+- 提交信息格式：`更新方法论提炼：<简要描述变更内容>`
+- 提交后 `git push`
+
+### 6. 汇报
 
 告知用户：
 - 新增了哪些洞见（列表，带一句话摘要）
 - 哪些原则被验证/挑战
 - 是否建议更新 principles.md 或 spec.md
+- 提交哈希
