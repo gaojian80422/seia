@@ -1,7 +1,7 @@
 # SEIA 项目进度
 
 ## 当前阶段
-**Phase 2 全部完成**。Step 8（节点热身 + MNIST 持续生长）实验中。
+**Phase 3 进行中**。Step 9（预测误差路由 + 多节点 MNIST 分类）完成。
 
 ## 当前状态
 - Step 0-3（Phase 1）全部验证通过
@@ -10,10 +10,46 @@
 - Step 6（算子库）验证通过：5/5 标准达成
 - Step 7（MNIST 语义区域 + 掩码推理分类）验证通过：6/6 标准达成
 - Step 8（节点热身 + MNIST 持续生长）实验完成，核心发现已记录
-- 核心代码：`src/{config,data,node,fm,lateral,topology,bifurcation,freezing,vertical,mutation,operator_library,warmup}.py`
-- 实验脚本：`experiments/{step0_1d_shift,step1_rule110,step2_game_of_life,step3_heat_diffusion,step4_reaction_diffusion,step5_mutation,step6_operator_library,step7_mnist,step8_mnist_growth}.py`
-- 400 个测试全部通过（384 旧 + 14 新 warmup + 2 额外）
+- Step 9（预测误差路由）验证通过：4/4 标准达成
+- 核心代码：`src/{config,data,node,fm,lateral,topology,bifurcation,freezing,vertical,mutation,operator_library,warmup,routing}.py`
+- 实验脚本：`experiments/{step0_1d_shift,step1_rule110,step2_game_of_life,step3_heat_diffusion,step4_reaction_diffusion,step5_mutation,step6_operator_library,step7_mnist,step8_mnist_growth,step9_routing}.py`
+- 424 个测试通过（400 旧 + 21 新路由 + 3 额外）
 - 上次更新：2026-03-09
+
+## Step 9 新增
+- `src/routing.py` — 预测误差路由器（**新建**）
+  - `RoutingResult`：路由结果数据类
+  - `PredictionErrorRouter`：感知区域 MSE 路由（spec §10.1 核心机制）
+  - `ConfidenceRouter`：语义置信度投票（Step 7 方法，对照组）
+  - `RandomRouter`：随机路由（基线）
+- `experiments/step9_routing.py` — 六阶段路由实验
+- `tests/test_routing.py` — 21 个测试（18 quick + 3 functional）
+
+## Step 9 关键发现
+
+### 预测误差路由有效（P0 解决）
+训练集 77.6%，测试集 73.8%，远超 60% 目标。对比置信度投票 33.7%，随机 9.9%。感知区域预测误差是天然可比的跨节点路由信号，不需要归一化。解决了 Step 7 多节点集成准确率仅 22% 的问题。
+
+### 弱类混淆与 PI 瓶颈（P3 观察）
+类 5（53%）最弱，主要误路由到类 3 和类 1。794→8 极端压缩下视觉相似类区分度有限，是 PI 容量限制的必然结果。
+
+### 核心模块零修改第七次验证（洞见九）
+routing.py 独立新模块，只使用 forward/param_count/activation_count 公开接口。
+
+详见 `devlog/step9-findings.md`。
+
+## Step 9 实验结果
+
+| 指标 | 值 |
+|------|------|
+| 预测误差路由训练集准确率 | 77.6% |
+| 预测误差路由测试集准确率 | 73.8% |
+| 置信度投票准确率 | 33.7% |
+| 随机路由准确率 | 9.9% |
+| 各节点独立准确率 | 100% |
+| 路由成本/单次 forward | 10x |
+| 核心模块零修改 | 是（第 7 次） |
+| 测试总数 | 424（+21） |
 
 ## Step 7 新增
 - `src/data.py` — 新增 `MNISTGenerator` 类（追加，不修改已有类）
