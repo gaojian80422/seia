@@ -1,7 +1,7 @@
 # SEIA 项目进度
 
 ## 当前阶段
-**Phase 3 进行中**。Step 9（预测误差路由 + 多节点 MNIST 分类）完成。
+**Phase 3 进行中**。Step 10（自主生长 + WTA 竞争专化 + MNIST 分类）完成。
 
 ## 当前状态
 - Step 0-3（Phase 1）全部验证通过
@@ -11,10 +11,53 @@
 - Step 7（MNIST 语义区域 + 掩码推理分类）验证通过：6/6 标准达成
 - Step 8（节点热身 + MNIST 持续生长）实验完成，核心发现已记录
 - Step 9（预测误差路由）验证通过：4/4 标准达成
+- Step 10（自主生长 + WTA 竞争）验证通过：4/4 标准达成
 - 核心代码：`src/{config,data,node,fm,lateral,topology,bifurcation,freezing,vertical,mutation,operator_library,warmup,routing}.py`
-- 实验脚本：`experiments/{step0_1d_shift,step1_rule110,step2_game_of_life,step3_heat_diffusion,step4_reaction_diffusion,step5_mutation,step6_operator_library,step7_mnist,step8_mnist_growth,step9_routing}.py`
-- 424 个测试通过（400 旧 + 21 新路由 + 3 额外）
+- 实验脚本：`experiments/{step0_1d_shift,step1_rule110,step2_game_of_life,step3_heat_diffusion,step4_reaction_diffusion,step5_mutation,step6_operator_library,step7_mnist,step8_mnist_growth,step9_routing,step10_autonomous_growth}.py`
+- 473 个测试通过（424 旧 + 18 新 Step 10 + 31 其他）
 - 上次更新：2026-03-09
+
+## Step 10 新增
+- `experiments/step10_autonomous_growth.py` — 四阶段自主生长实验（**新建**）
+  - Phase A: 种子通才训练（2000 步）
+  - Phase B: WTA 竞争训练（8000 步，自动分裂+冻结）
+  - Phase C: PredictionErrorRouter 评估
+  - Phase D: 专化分析
+- `tests/test_step10.py` — 18 个测试（13 quick + 5 functional）
+- `devlog/step10-findings.md` — 实验发现
+
+## Step 10 关键发现
+
+### 自主生长超越手动分配（P0 关键验证）
+训练集 81.7%（vs Step 9 手动 77.6%，+4.1%），测试集 79.2%（vs Step 9 手动 73.8%，+5.4%）。15 个自主生长节点比 10 个手动专家更好——WTA 竞争自然形成的专化边界优于强制单类训练，子代继承母体知识的 clone_mutate 起点更好。
+
+### 自主生长速度超预期（P3 观察）
+936 步内从 1 → 15 节点（MAX_NODES 上限），14 次分裂全部自然触发（横向分裂，PI variance 超阈值）。MNIST 多类混合数据的 PI variance 天然偏高，强烈驱动分裂。
+
+### 专化层次结构自然涌现（P3 观察）
+强专化（top-2 > 80%，如节点 8 类 2 占 91%）、中等专化、通才节点共存。通才节点作为"垃圾桶"是 WTA 自然产物。
+
+### WTA 场景冻结阈值偏低（P2 改进）
+8000 步无冻结事件。`freeze_error_threshold=0.04` 对 WTA 偏低（winner 误差波动 0.05-0.06）。建议提高到 0.06-0.08 或启用自适应冻结。
+
+### 核心模块零修改第八次验证（洞见九）
+WTA 训练循环完全在实验脚本层实现，复用 BifurcationTrigger/FreezingTracker/PredictionErrorRouter 公开接口。
+
+详见 `devlog/step10-findings.md`。
+
+## Step 10 实验结果
+
+| 指标 | 值 |
+|------|------|
+| 种子→节点数 | 1 → 15 |
+| 分裂事件 | 14（全部自然触发） |
+| 冻结事件 | 0 |
+| 训练集路由准确率 | 81.7% |
+| 测试集路由准确率 | 79.2% |
+| Step 9 训练集基线 | 77.6% |
+| Step 9 测试集基线 | 73.8% |
+| 核心模块零修改 | 是（第 8 次） |
+| 测试总数 | 473（+18） |
 
 ## Step 9 新增
 - `src/routing.py` — 预测误差路由器（**新建**）
@@ -270,15 +313,14 @@ Deepen 后误差升 270%，但最终降至基线的 44%（0.0135→0.0059）。
 - [x] Step 6 完成：算子库 + 多环境切换 + 345 测试通过（2026-03-09）
 - [x] Step 7 完成：MNIST 语义区域 + 掩码推理分类 + 384 测试通过（2026-03-09）
 - [x] **Phase 2 核心验证全部完成**（4 个 Step 验证标准达成，6 个技术债务遗留见"待解决问题"）
+- [x] Step 10 完成：自主生长 + WTA 竞争专化 + 473 测试通过（2026-03-09）
 
-## 下一步：Phase 3 规划
+## 下一步：Phase 3 继续
 
-Phase 2 核心验证（Step 4-7）完成，Phase 3 已启动（Step 8-9 完成）。
-- 多 Tile 协作与路由
-- 冻结集成路由改善（Step 7 发现集成准确率仅 22% → Step 9 用预测误差路由达 77.6%）
-- 多节点分工（不同节点专注不同类子集）
-- 参考 spec 相关章节规划
+Phase 3 Step 8-10 完成。自主生长+WTA+路由全流程已验证（81.7%）。
+- 多 Tile 协作（空间结构化分裂与路由）
 - **技术债务清理**：#7（C_spawn）和 #13（阈值自适应）应在多 Tile 场景前解决
+- 参考 spec 相关章节规划下一步
 
 ## Phase 2 路线图
 
