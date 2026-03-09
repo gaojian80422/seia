@@ -23,6 +23,18 @@
           }
         ]
       }
+    ],
+    "Stop": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash /root/gaojian/working/seia/.claude/hooks/post-stop-distill-check.sh",
+            "timeout": 5
+          }
+        ]
+      }
     ]
   }
 }

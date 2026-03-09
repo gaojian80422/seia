@@ -23,3 +23,10 @@ if [ -f "$STATE_FILE" ]; then
         echo "完整转录可在此查看: $TRANSCRIPT"
     fi
 fi
+
+# 检查是否需要 distill-insights
+DISTILL_CHECK=$(bash /root/gaojian/working/seia/.claude/hooks/check-distill-needed.sh 2>/dev/null)
+if [ -n "$DISTILL_CHECK" ]; then
+    echo ""
+    echo "$DISTILL_CHECK"
+fi

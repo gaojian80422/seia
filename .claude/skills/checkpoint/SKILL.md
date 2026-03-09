@@ -30,19 +30,27 @@ allowed-tools: Read, Write, Edit, Bash, Glob
 - 更新"待解决问题"（新增/已解决）
 - 确保"下一步行动"准确
 
-## 4. 检查是否需要方法论提炼
+## 4. 自动触发方法论提炼
 
-对比本次保存的发现与 `devlog/methodology.md` 已有洞见：
-- 是否有发现触及 principles.md 原则的验证或证伪？
-- 是否有同一类问题在多个 Step 中反复出现（如阈值调整、信号方向）？
-- 是否有违反直觉的结论暗示更深层的设计规律？
+运行检测脚本判断是否需要提炼：
+```bash
+bash /root/gaojian/working/seia/.claude/hooks/check-distill-needed.sh
+```
 
-如果满足以上任一条件，**主动建议用户运行 `/distill-insights`**。
+**自动执行条件**（满足任一即自动运行 `/distill-insights`，无需询问用户）：
+- 检测脚本输出了提醒（有未提炼的新发现）
+- 本次 checkpoint 保存了 3 条以上新发现
+- 某个 Step 刚完成（里程碑时刻）
+- 有发现明确验证或证伪了 principles.md 原则
+
+**仅建议但不自动执行的条件**：
+- 检测脚本无输出但本次有 1-2 条新发现
+- 不确定发现是否足够成熟
 
 ## 5. 确认输出
 
 告知用户：
 - 保存了哪些发现（列表）
 - 更新了哪些文件
-- 是否建议运行 `/distill-insights`（附理由）
+- 是否自动执行了 `/distill-insights`（附理由）
 - 如果没有新发现需要保存，也明确说明

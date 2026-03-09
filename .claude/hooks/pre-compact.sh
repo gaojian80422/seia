@@ -18,3 +18,11 @@ cat > "$STATE_FILE" << EOF
 EOF
 
 echo "上下文即将压缩（触发方式：$TRIGGER）。转录已保存，压缩后会提醒检查未记录的发现。"
+
+# 检查是否需要 distill-insights
+DISTILL_CHECK=$(bash /root/gaojian/working/seia/.claude/hooks/check-distill-needed.sh 2>/dev/null)
+if [ -n "$DISTILL_CHECK" ]; then
+    echo ""
+    echo "$DISTILL_CHECK"
+    echo "⚠ 压缩前建议先完成方法论提炼，否则上下文中的发现细节可能丢失。"
+fi
