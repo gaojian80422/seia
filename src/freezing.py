@@ -66,7 +66,9 @@ class FreezingTracker:
         if self.state == NodeState.ACTIVE:
             self._check_freeze_condition(prediction_error)
         elif self.state == NodeState.FROZEN:
-            self._check_challenge_condition(prediction_error)
+            # 彻底冻结模式：跳过挑战检测，参数永久只读
+            if not self.config.freeze_permanent:
+                self._check_challenge_condition(prediction_error)
 
     def _check_freeze_condition(self, error: float) -> None:
         """活跃节点：检查是否满足冻结条件。"""
@@ -96,7 +98,10 @@ class FreezingTracker:
         """是否应该触发挑战。
 
         条件：冻结后预测误差持续高于阈值达到 challenge_patience 步（spec §8.3.1）。
+        彻底冻结模式下始终返回 False。
         """
+        if self.config.freeze_permanent:
+            return False
         return (
             self.state == NodeState.FROZEN
             and self._high_error_count >= self.config.challenge_patience

@@ -832,3 +832,183 @@ class ReactionDiffusionGenerator:
         if Dv is not None:
             self.Dv = Dv
         self._validate_stability()
+
+
+class MNISTGenerator:
+    """MNIST 手写数字流式生成器。
+
+    按类分组输出，模拟统计模式的环境流。
+    观察帧 = [784 像素感知区域] + [10 维 one-hot 语义区域] = 794 维。
+    类内连续采样不同图像，块边界切换类（模拟环境漂移）。
+    详见 spec §14 + §15.2 阶段二 Step 7。
+    """
+
+    def __init__(
+        self,
+        perception_width: int = 784,
+        semantic_width: int = 10,
+        block_size: int = 100,
+        train: bool = True,
+        data_root: str = "/tmp/mnist",
+        seed: int = 42,
+        semantic_weight: float = 1.0,
+        input_semantic_dropout: float = 1.0,
+        synthetic: bool = False,
+        synthetic_n: int = 200,
+    ):
+        """
+        Args:
+            perception_width: 感知区域宽度（28×28=784）
+            semantic_width: 语义区域宽度（10 类 one-hot）
+            block_size: 每类连续采样数量，块边界切换类
+            train: 使用训练集(True)还是测试集(False)
+            data_root: MNIST 数据下载目录
+            seed: 随机种子
+            semantic_weight: 训练掩码中语义区域权重（>1 放大标签梯度）
+            input_semantic_dropout: 输入帧语义区域置零概率（详见 spec §14 掩码配置）。
+                1.0=分类模式（输入永远不含标签，强制从像素推断）；
+                0.0=时序预测模式（输入包含完整标签）；
+                0.5=混合模式。默认 1.0 适合分类任务。
+            synthetic: 使用合成数据（测试用，不需下载 MNIST）
+            synthetic_n: 合成数据每类样本数
+        """
+        self.perception_width = perception_width
+        self.semantic_width = semantic_width
+        self.block_size = block_size
+        self.semantic_weight = semantic_weight
+        self.input_semantic_dropout = input_semantic_dropout
+
+        if synthetic:
+            self._create_synthetic(synthetic_n, seed)
+        else:
+            self._load_mnist(data_root, train)
+        self._organize_by_class()
+
+        # 流式状态
+        self._rng = torch.Generator()
+        if seed is not None:
+            self._rng.manual_seed(seed)
+        self._class_order = list(range(10))
+        self._class_order_idx = 0
+        self._current_class = self._class_order[0]
+        self._block_position = 0
+        self._current_frame: torch.Tensor | None = None
+        self._advance()
+
+    @property
+    def frame_width(self) -> int:
+        """完整观察帧宽度 = 感知区域 + 语义区域。"""
+        return self.perception_width + self.semantic_width
+
+    @property
+    def current_class(self) -> int:
+        """当前流所在的类。"""
+        return self._current_class
+
+    def _create_synthetic(self, n_per_class: int, seed: int) -> None:
+        """创建合成数据（测试用），每类共享偏移模式以便分类。"""
+        rng = torch.Generator()
+        rng.manual_seed(seed)
+        images = []
+        labels = []
+        for c in range(10):
+            # 每类有独特的基底模式 + 随机噪声
+            base = torch.zeros(28, 28)
+            r_start = (c * 3) % 24
+            base[r_start:r_start + 4, :] = 0.8
+            for _ in range(n_per_class):
+                noise = torch.rand(28, 28, generator=rng) * 0.2
+                images.append((base + noise).clamp(0.0, 1.0))
+                labels.append(c)
+        self._images = torch.stack(images)  # (N, 28, 28)
+        self._labels = torch.tensor(labels)
+
+    def _load_mnist(self, data_root: str, train: bool) -> None:
+        """通过 torchvision 加载 MNIST。"""
+        from torchvision import datasets, transforms
+        dataset = datasets.MNIST(
+            root=data_root, train=train, download=True,
+            transform=transforms.ToTensor(),
+        )
+        self._images = dataset.data.float() / 255.0  # (N, 28, 28) → [0,1]
+        self._labels = dataset.targets
+
+    def _organize_by_class(self) -> None:
+        """按类组织数据索引，支持类内顺序遍历。"""
+        self._class_indices: dict[int, torch.Tensor] = {}
+        self._class_cursor: dict[int, int] = {}
+        for c in range(10):
+            self._class_indices[c] = (self._labels == c).nonzero(as_tuple=True)[0]
+            self._class_cursor[c] = 0
+
+    def _make_frame(self, image: torch.Tensor, label: int) -> torch.Tensor:
+        """构造观察帧 = [pixels | one-hot label]。"""
+        pixels = image.reshape(-1)  # (784,)
+        one_hot = torch.zeros(self.semantic_width)
+        one_hot[label] = 1.0
+        return torch.cat([pixels, one_hot])
+
+    def _sample_from_class(self, cls: int) -> tuple[torch.Tensor, int]:
+        """从指定类采样一张图像，类内顺序遍历，遍历完后 shuffle。"""
+        indices = self._class_indices[cls]
+        cursor = self._class_cursor[cls]
+        if cursor >= len(indices):
+            perm = torch.randperm(len(indices), generator=self._rng)
+            self._class_indices[cls] = indices[perm]
+            self._class_cursor[cls] = 0
+            cursor = 0
+        idx = self._class_indices[cls][cursor].item()
+        self._class_cursor[cls] = cursor + 1
+        return self._images[idx], int(self._labels[idx].item())
+
+    def _advance(self) -> None:
+        """推进到下一帧。块边界切换类。"""
+        if self._block_position >= self.block_size:
+            self._class_order_idx = (self._class_order_idx + 1) % len(self._class_order)
+            self._current_class = self._class_order[self._class_order_idx]
+            self._block_position = 0
+        image, label = self._sample_from_class(self._current_class)
+        self._current_frame = self._make_frame(image, label)
+        self._block_position += 1
+
+    def step(self) -> tuple[torch.Tensor, torch.Tensor]:
+        """前进一步，返回 (输入帧, 目标帧)。
+
+        输入帧根据 input_semantic_dropout 概率置零语义区域（分类掩码配置）。
+        目标帧始终包含完整标签（提供学习信号）。
+        详见 spec §14："分类、回归、生成是同一操作的不同掩码配置"。
+        """
+        current = self._current_frame.clone()
+        # 分类掩码配置：输入帧的语义区域以 dropout 概率置零
+        if self.input_semantic_dropout > 0:
+            if self.input_semantic_dropout >= 1.0 or torch.rand(1).item() < self.input_semantic_dropout:
+                current[self.perception_width:] = 0.0
+        self._advance()
+        return current, self._current_frame.clone()
+
+    def get_frame(self) -> torch.Tensor:
+        """返回当前帧 [pixels | label]。"""
+        return self._current_frame.clone()
+
+    def get_mask(self, training: bool = True) -> torch.Tensor:
+        """掩码向量（详见 spec §14 掩码机制）。
+
+        训练时感知区域=1，语义区域=semantic_weight（放大标签梯度信号）。
+        推理时感知区域=1，语义区域=0（需系统预测）。
+        """
+        mask = torch.ones(self.frame_width)
+        if not training:
+            mask[self.perception_width:] = 0.0
+        elif self.semantic_weight != 1.0:
+            mask[self.perception_width:] = self.semantic_weight
+        return mask
+
+    def reset(self, seed: int | None = None) -> None:
+        """重置流状态。"""
+        if seed is not None:
+            self._rng.manual_seed(seed)
+        self._class_cursor = {c: 0 for c in range(10)}
+        self._block_position = 0
+        self._class_order_idx = 0
+        self._current_class = self._class_order[0]
+        self._advance()

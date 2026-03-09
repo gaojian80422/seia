@@ -87,3 +87,8 @@ class SEIAConfig:
     # "library_first" — 有库就用库，无库退回 clone_mutate（适用于离散域，如 GoL）
     # "clone_only" — 始终 clone_mutate，禁用库挑战（调试用）
     challenge_source_strategy: str = "error_ratio"
+
+    # 彻底冻结模式（详见 spec §8）
+    # True = 冻结后永不挑战，参数永久只读（适用于需要知识保留的场景）
+    # False = 默认行为，冻结后误差偏高可触发挑战
+    freeze_permanent: bool = False

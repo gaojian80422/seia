@@ -1,17 +1,60 @@
 # SEIA 项目进度
 
 ## 当前阶段
-Phase 2 进行中。Phase 1（Step 0-3）已完成，**Step 4-6 已完成**。
+**Phase 2 全部完成**。Phase 1（Step 0-3）+ Phase 2（Step 4-7）共 8 个 Step 全部验证通过。
 
 ## 当前状态
 - Step 0-3（Phase 1）全部验证通过
 - Step 4（反应扩散 + 纵向分裂）验证通过：5/5 标准达成
 - Step 5（变异原语 + FM 引导）验证通过：4/4 标准达成
 - Step 6（算子库）验证通过：5/5 标准达成
+- Step 7（MNIST 语义区域 + 掩码推理分类）验证通过：6/6 标准达成
 - 核心代码：`src/{config,data,node,fm,lateral,topology,bifurcation,freezing,vertical,mutation,operator_library}.py`
-- 实验脚本：`experiments/{step0_1d_shift,step1_rule110,step2_game_of_life,step3_heat_diffusion,step4_reaction_diffusion,step5_mutation,step6_operator_library}.py`
-- 363 个测试全部通过（345 旧 + 18 新）
+- 实验脚本：`experiments/{step0_1d_shift,step1_rule110,step2_game_of_life,step3_heat_diffusion,step4_reaction_diffusion,step5_mutation,step6_operator_library,step7_mnist}.py`
+- 384 个测试全部通过（363 旧 + 21 新）
 - 上次更新：2026-03-09
+
+## Step 7 新增
+- `src/data.py` — 新增 `MNISTGenerator` 类（追加，不修改已有类）
+  - 流式生成器：类分组块内连续采样，块边界切换类
+  - `semantic_weight`：mask 中语义区域权重放大（利用已有 mask 机制）
+  - `input_semantic_dropout`：训练时对输入帧语义区域置零，防止标签复制捷径
+  - `synthetic` 模式：测试用，无需下载 MNIST
+- `src/config.py` — +1 字段 `freeze_permanent`（向后兼容）
+  - True = 冻结后永不挑战，参数永久只读
+- `src/freezing.py` — +2 行判断（record_step + should_challenge）
+  - freeze_permanent 模式下跳过挑战检测
+- `experiments/step7_mnist.py` — 四阶段 MNIST 分类实验
+- `tests/test_step7.py` — 16 个测试（quick + functional）
+- `tests/test_freezing.py` — +5 个 freeze_permanent 测试
+
+## Step 7 关键发现
+
+### 标签复制捷径（P0，已解决）
+训练时输入帧包含标签，节点通过 PI 直接转发标签而非从像素学习。解决：`input_semantic_dropout=1.0` 训练时置零输入语义区域。
+
+### 灾难性遗忘（P0，已解决）
+block_size=100 导致最后训练类覆盖前类（准确率 10%）。解决：block_size=10 + lr=5e-4（72.5%→67.4%）。
+
+### 794→8→794 极端压缩下分类可行
+单节点 67.4% 训练 / 65.8% 测试，远超 40% 目标。弱类 3/5/8 在 8-dim 空间难区分。
+
+### 核心模块零修改第五次验证（洞见九）
+node.py 等 8 个核心模块未修改。从确定性规则到统计模式的跨越，仍无需修改核心架构。
+
+详见 `devlog/step7-findings.md`。
+
+## Step 7 实验结果
+
+| 指标 | 值 |
+|------|------|
+| 单节点训练准确率 | 67.4% |
+| 单节点测试准确率 | 65.8% |
+| 彻底冻结独立准确率 | 100% |
+| 冻结集成准确率 | 22%（路由待改善） |
+| 语义 MSE 下降 | 0.148→0.068 |
+| 核心模块零修改 | 是（第 5 次） |
+| 测试总数 | 384（+21） |
 
 ## Step 6 新增
 - `src/operator_library.py` — 算子库（**新建**）
@@ -159,13 +202,16 @@ Deepen 后误差升 270%，但最终降至基线的 44%（0.0135→0.0059）。
 - [x] Step 4 完成：反应扩散 + 纵向分裂 + 冻结/挑战 + 250 测试通过（2026-03-09）
 - [x] Step 5 完成：变异原语 + FM 引导 + 299 测试通过（2026-03-09）
 - [x] Step 6 完成：算子库 + 多环境切换 + 345 测试通过（2026-03-09）
+- [x] Step 7 完成：MNIST 语义区域 + 掩码推理分类 + 384 测试通过（2026-03-09）
+- [x] **Phase 2 全部完成**
 
-## 下一步：Step 7（语义区域）
+## 下一步：Phase 3 规划
 
-**数据**：MNIST
-**新机制**：语义区域 + 掩码推理分类
-**验证目标**：统计模式适应 + 分类准确率
-**实现要点**：观察帧语义区域配置 + 训练/推理掩码切换
+Phase 2 全部 4 个 Step（4-7）已完成。下一步进入 Phase 3：
+- 多 Tile 协作与路由
+- 冻结集成路由改善（Step 7 发现集成准确率仅 22%）
+- 多节点分工（不同节点专注不同类子集）
+- 参考 spec 相关章节规划
 
 ## Phase 2 路线图
 
@@ -174,4 +220,4 @@ Deepen 后误差升 270%，但最终降至基线的 44%（0.0135→0.0059）。
 | Step 4 | 反应扩散 | 纵向分裂 | **已完成** |
 | Step 5 | 复用 Step 4 | 变异原语 | **已完成** |
 | Step 6 | 多环境切换 | 算子库 | **已完成** |
-| Step 7 | MNIST | 语义区域 | 待开始 |
+| Step 7 | MNIST | 语义区域 | **已完成** |

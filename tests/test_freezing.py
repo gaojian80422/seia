@@ -422,3 +422,77 @@ class TestChallengeSourceStrategy:
         )
         assert tracker.challenger_source is not None
         assert tracker.challenger_source.startswith("library:")
+
+
+class TestPermanentFreeze:
+    """彻底冻结模式（freeze_permanent=True）行为验证。"""
+
+    def test_permanent_freeze_blocks_challenge(self):
+        """彻底冻结模式下，高误差不触发挑战。"""
+        config = SEIAConfig(
+            freeze_permanent=True,
+            challenge_error_threshold=0.15,
+            challenge_patience=10,
+        )
+        node = SEIANode(config)
+        tracker = FreezingTracker(config)
+        tracker.freeze(node, torch.randn(config.prediction_interface_width))
+
+        # 持续高误差
+        for _ in range(100):
+            tracker.record_step(0.5)
+        assert not tracker.should_challenge()
+        # 内部计数器也不应累积
+        assert tracker._high_error_count == 0
+
+    def test_permanent_freeze_keeps_frozen_state(self):
+        """彻底冻结后状态始终为 FROZEN。"""
+        config = SEIAConfig(freeze_permanent=True)
+        node = SEIANode(config)
+        tracker = FreezingTracker(config)
+        tracker.freeze(node, torch.randn(config.prediction_interface_width))
+
+        for _ in range(200):
+            tracker.record_step(1.0)  # 极高误差
+        assert tracker.state == NodeState.FROZEN
+
+    def test_permanent_freeze_params_stay_frozen(self):
+        """彻底冻结后参数始终不可训练。"""
+        config = SEIAConfig(freeze_permanent=True)
+        node = SEIANode(config)
+        tracker = FreezingTracker(config)
+        tracker.freeze(node, torch.randn(config.prediction_interface_width))
+
+        for _ in range(100):
+            tracker.record_step(1.0)
+        for p in node.encoder.parameters():
+            assert not p.requires_grad
+        for p in node.decoder.parameters():
+            assert not p.requires_grad
+
+    def test_default_is_not_permanent(self):
+        """默认配置 freeze_permanent=False，挑战正常工作。"""
+        config = SEIAConfig(
+            freeze_permanent=False,
+            challenge_error_threshold=0.15,
+            challenge_patience=10,
+        )
+        node = SEIANode(config)
+        tracker = FreezingTracker(config)
+        tracker.freeze(node, torch.randn(config.prediction_interface_width))
+
+        for _ in range(10):
+            tracker.record_step(0.3)
+        assert tracker.should_challenge()
+
+    def test_freeze_condition_unaffected(self):
+        """彻底冻结模式不影响冻结触发条件（只影响挑战）。"""
+        config = SEIAConfig(
+            freeze_permanent=True,
+            freeze_error_threshold=0.05,
+            freeze_patience=10,
+        )
+        tracker = FreezingTracker(config)
+        for _ in range(10):
+            tracker.record_step(0.01)
+        assert tracker.should_freeze()
