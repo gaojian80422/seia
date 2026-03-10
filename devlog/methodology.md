@@ -30,7 +30,7 @@
 8. **在线学习的固有特性**：波动不是 bug。FM 行为强烈依赖数据特性，混沌数据需补充性指标。
    → principles §4 FM 不完备性 | 状态：多次验证 | [`08-online-learning-fluctuation.md`](methodology/08-online-learning-fluctuation.md)
 
-9. **任务由数据流定义，不由架构定义**：核心模块连续十三个 Step 零修改。新机制作为独立模块通过组合接入。
+9. **任务由数据流定义，不由架构定义**：核心模块连续十八次零功能损失验证（含分形重设计）。新机制作为独立模块通过组合接入。
    → principles §2 — 完整验证 | 状态：稳定模式 | [`09-task-defined-by-data.md`](methodology/09-task-defined-by-data.md)
 
 10. **环境的时间特性决定数据管理策略**：趋稳态数据需主动环境刷新，训练早期/后期可能需不同 reset 策略。
@@ -81,8 +81,8 @@
 25. **Patch 信息量是分类准确率的真正瓶颈**：降低 PI 压缩率不等于提升准确率。当 Patch 太小（7×7 vs 14×14），判别信息不足使瓶颈从 PI 转移到输入端。网格粒度必须匹配数据空间相关距离。
     → spec §14.6 | 状态：初步 | [`25-patch-information-bottleneck.md`](methodology/25-patch-information-bottleneck.md)
 
-26. **分形自相似性是架构简化的核心杠杆**：系统在多尺度重复同一模式时，代码应在一处实现并复用。自治优于委托（Cell 管理自己的生命周期），统一优于区分（Link 不区分横向/纵向）。14→6 文件，源码 -78%，参数 -60%。
-    → principles §1+§8 | 状态：初步 | [`26-fractal-self-similarity.md`](methodology/26-fractal-self-similarity.md)
+26. **分形自相似性是架构简化的核心杠杆**：系统在多尺度重复同一模式时，代码应在一处实现并复用。自治优于委托（Cell 管理自己的生命周期），统一优于区分（Link 不区分横向/纵向）。14→6 文件，源码 -78%，参数 -60%，MNIST 82.9%（+0.7%）零精度损失。
+    → principles §1+§8 | 状态：多次验证 | [`26-fractal-self-similarity.md`](methodology/26-fractal-self-similarity.md)
 
 ---
 
@@ -93,5 +93,5 @@
 
 ---
 
-*最后更新: Step 20 分形重设计完成 (2026-03-10)*
+*最后更新: Step 21 分形架构端到端验证完成 (2026-03-10)*
 *下次触发: 下一个 Step 完成后，或发现与上述洞见矛盾的新证据时*
