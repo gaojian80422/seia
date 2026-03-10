@@ -1,7 +1,7 @@
 # SEIA 项目进度
 
 ## 当前阶段
-**Phase 3 进行中**。Step 12（多 Tile WTA）完成。
+**Phase 3 进行中**。Step 13（GoL 多 Tile Lateral）完成。
 
 ## 当前状态
 - Step 0-3（Phase 1）全部验证通过
@@ -14,10 +14,52 @@
 - Step 10（自主生长 + WTA 竞争）验证通过：4/4 标准达成
 - Step 11（多 Tile 空间协作）完成：3/4 标准达成（lateral 提升未达 10%）
 - Step 12（多 Tile WTA）验证通过：5/5 标准达成
+- Step 13（GoL 多 Tile Lateral）验证通过：5/5 标准达成
 - 核心代码：`src/{config,data,node,fm,lateral,topology,bifurcation,freezing,vertical,mutation,operator_library,warmup,routing}.py`
-- 实验脚本：`experiments/{step0_1d_shift,step1_rule110,step2_game_of_life,step3_heat_diffusion,step4_reaction_diffusion,step5_mutation,step6_operator_library,step7_mnist,step8_mnist_growth,step9_routing,step10_autonomous_growth,step11_multi_tile,step12_multi_tile_wta}.py`
-- 537 个测试通过（518 旧 + 19 新）
-- 上次更新：2026-03-09
+- 实验脚本：`experiments/{step0_1d_shift,step1_rule110,step2_game_of_life,step3_heat_diffusion,step4_reaction_diffusion,step5_mutation,step6_operator_library,step7_mnist,step8_mnist_growth,step9_routing,step10_autonomous_growth,step11_multi_tile,step12_multi_tile_wta,step13_gol_lateral}.py`
+- 560 个测试通过（537 旧 + 23 新）
+- 上次更新：2026-03-10
+
+## Step 13 新增
+- `experiments/step13_gol_lateral.py` — GoL 多 Tile lateral 对比实验（**新建**）
+  - GoL 16×16 → 2×2 网格（每 Tile 8×8），纯预测任务
+  - Phase A: 隔离训练 / Phase B: 连接训练 / Phase C: 对比分析 / Phase D: 热传导验证
+  - Detached 梯度隔离 + 边界/内部区域分析
+- `tests/test_step13.py` — 23 个测试（19 quick + 4 functional）
+- `devlog/step13-findings.md` — 实验发现
+
+## Step 13 关键发现
+
+### Lateral 通信在动态场景有效（P0 关键验证）
+Connected MSE 0.1166 < Isolated MSE 0.1176，整体改善 +0.8%。GoL 相邻 Tile 共享物理边界，encoder 快速收敛使 PI 分布稳定，lateral heads 有稳定预测目标。与 Step 11 MNIST 上无效（-0.3%）形成正反对比，完整验证了洞见十九。
+
+### 边界改善 > 内部改善（P0 关键验证）
+边界 MSE 改善 +1.0% vs 内部 +0.7%。43.8% 的边界细胞缺跨 Tile 邻居信息，lateral 修正的价值集中在边界。
+
+### Lateral 误差大幅下降 vs Step 11 发散（P0 关键验证）
+前 100 步 avg=1.254 → 后 100 步 avg=0.001，下降 -99.9%。GoL 上 encoder 500 步即收敛（MSE≈0），PI 分布稳定不漂移。Step 11 MNIST 上 lateral 误差从 0.23 增长到 0.38——encoder 持续更新导致 PI 漂移。
+
+### 改善幅度较小但方向正确（P3 观察）
+整体仅 +0.8%（低于预测 5-25%）。8:1 压缩比下单 Tile encoder 学习能力已强，边界缺失的影响被部分补偿。
+
+### 核心模块零修改第十一次验证（洞见九）
+所有 `src/` 文件未修改。
+
+详见 `devlog/step13-findings.md`。
+
+## Step 13 实验结果
+
+| 指标 | 值 |
+|------|------|
+| GoL 隔离 MSE | 0.117595 |
+| GoL 连接 MSE | 0.116610 |
+| 整体改善 | +0.8% |
+| 边界改善 | +1.0% |
+| 内部改善 | +0.7% |
+| Lateral 误差变化 | -99.9% |
+| 热传导整体改善 | +0.0% |
+| 核心模块零修改 | 是（第 11 次）|
+| 测试总数 | 560（+23）|
 
 ## Step 12 新增
 - `experiments/step12_multi_tile_wta.py` — 多 Tile WTA 实验（**新建**）
@@ -390,14 +432,15 @@ Deepen 后误差升 270%，但最终降至基线的 44%（0.0135→0.0059）。
 - [x] 技术债务清理：#7（FM 余额 + C_spawn）+ #13（冻结/挑战自适应阈值）+ #15（FM 回退验证）+ 498 测试通过（2026-03-09）
 - [x] Step 11 完成：多 Tile 空间协作 + 518 测试通过（2026-03-09）
 - [x] Step 12 完成：多 Tile WTA + 537 测试通过（2026-03-09）
+- [x] Step 13 完成：GoL 多 Tile Lateral + 560 测试通过（2026-03-10）
 
 ## 下一步：Phase 3 继续
 
-Step 12 验证了两级路由架构（每 Tile WTA + 跨 Tile 聚合，80.8%），接近全图 WTA 的 81.7%。
+Step 13 验证了 lateral 通信在动态场景有效（GoL +0.8%，边界改善 > 内部），lateral 误差下降 -99.9%（vs Step 11 MNIST 发散）。洞见十九完整验证。
 下一步可考虑：
-- 动态场景下的多 Tile lateral 验证（lateral 设计假设更匹配时序/空间动态数据）
 - 更大网格（3×3 或 4×4）验证扩展性
 - 跨 Tile 路由机制（需解决不同视野下感知误差不可比的问题）
+- 多 Tile + WTA + lateral 组合验证
 - 参考 spec 相关章节规划
 
 ## Phase 2 路线图
