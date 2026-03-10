@@ -1,7 +1,7 @@
 ---
 name: checkpoint
 description: 保存当前实验发现到 devlog 并更新 PROGRESS.md。在长实验中、/clear 前、感觉上下文快满时使用。
-allowed-tools: Read, Write, Edit, Bash, Glob
+allowed-tools: All
 ---
 
 # 实验检查点保存
