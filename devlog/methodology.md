@@ -78,6 +78,9 @@
 24. **对称配置下加权聚合必然退化或等效**：信息源质量近似时，任何置信度加权都引入噪声。归一化不能拯救不相关的度量。
     → principles §1 | 状态：初步 | [`24-symmetric-aggregation.md`](methodology/24-symmetric-aggregation.md)
 
+25. **Patch 信息量是分类准确率的真正瓶颈**：降低 PI 压缩率不等于提升准确率。当 Patch 太小（7×7 vs 14×14），判别信息不足使瓶颈从 PI 转移到输入端。网格粒度必须匹配数据空间相关距离。
+    → spec §14.6 | 状态：初步 | [`25-patch-information-bottleneck.md`](methodology/25-patch-information-bottleneck.md)
+
 ---
 
 ## 关联文档
@@ -87,5 +90,5 @@
 
 ---
 
-*最后更新: Step 17 完成 (2026-03-10)*
+*最后更新: Step 19 完成 (2026-03-10)*
 *下次触发: 下一个 Step 完成后，或发现与上述洞见矛盾的新证据时*
