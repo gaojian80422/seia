@@ -1,7 +1,7 @@
 # SEIA 项目进度
 
 ## 当前阶段
-**Phase 3 进行中**。Step 14（3×3 GoL + WTA + Lateral 组合验证）完成。
+**Phase 3 进行中**。Step 15（MNIST Multi-Tile + WTA + Lateral 完整组合验证）完成。
 
 ## 当前状态
 - Step 0-3（Phase 1）全部验证通过
@@ -16,10 +16,57 @@
 - Step 12（多 Tile WTA）验证通过：5/5 标准达成
 - Step 13（GoL 多 Tile Lateral）验证通过：5/5 标准达成
 - Step 14（3×3 GoL + WTA + Lateral 组合）完成：4/6 标准达成（GoL 不驱动 WTA 生长）
+- Step 15（MNIST Multi-Tile + WTA + Lateral 组合）验证通过：6/6 标准达成
 - 核心代码：`src/{config,data,node,fm,lateral,topology,bifurcation,freezing,vertical,mutation,operator_library,warmup,routing}.py`
-- 实验脚本：`experiments/{step0_1d_shift,step1_rule110,step2_game_of_life,step3_heat_diffusion,step4_reaction_diffusion,step5_mutation,step6_operator_library,step7_mnist,step8_mnist_growth,step9_routing,step10_autonomous_growth,step11_multi_tile,step12_multi_tile_wta,step13_gol_lateral,step14_combined_wta_lateral}.py`
-- 584 个测试通过（560 旧 + 24 新）
+- 实验脚本：`experiments/{step0_1d_shift,step1_rule110,step2_game_of_life,step3_heat_diffusion,step4_reaction_diffusion,step5_mutation,step6_operator_library,step7_mnist,step8_mnist_growth,step9_routing,step10_autonomous_growth,step11_multi_tile,step12_multi_tile_wta,step13_gol_lateral,step14_combined_wta_lateral,step15_mnist_combined}.py`
+- 606 个测试通过（584 旧 + 22 新）
 - 上次更新：2026-03-10
+
+## Step 15 新增
+- `experiments/step15_mnist_combined.py` — MNIST WTA+Lateral 组合实验（**新建**）
+  - MNIST 28×28 → 2×2 网格（每 Tile 14×14），4 Tile + 4 lateral
+  - 2×2 Factorial：Phase A(Single+Iso) / Phase B(Single+Con) / Phase C(WTA+Iso) / Phase D(WTA+Con) / Phase E(评估) / Phase F(分析)
+  - Detach 梯度隔离 + 有/无 lateral 评估对比
+- `tests/test_step15.py` — 22 个测试（18 quick + 4 functional）
+- `devlog/step15-findings.md` — 实验发现
+
+## Step 15 关键发现
+
+### WTA+Lateral 组合不退化（P0 关键验证，洞见二十二）
+D=80.3% ≥ min(B,C)×0.95。交互效应 -1.9%（<2%），两机制近似可加独立贡献。与 Step 14 GoL 一致。
+
+### WTA 在 MNIST 上极其活跃（P0 关键验证，洞见二十一）
+28 次分裂，4 Tile 全部填满 8 节点（~460 步内）。与 Step 14 GoL 0 分裂形成完美对比。WTA 生长前提 = 信息多样性，完整验证。
+
+### Lateral 对 MNIST 无效但不退化（P3 观察，洞见十九）
+Single 增益 +0.2%，WTA 增益 -1.7%（均为噪声级）。Lateral 误差发散 +13.2%（encoder 持续更新 → PI 漂移）。Alpha 固定在初始值 0.1（detach 无梯度路径）。
+
+### WTA 准确率 82.0% 超过 Step 12 的 80.8%（P3 观察）
+随机波动范围内。Phase D 有/无 lateral 对比：80.3% vs 80.0%，lateral 微小正向 +0.3%（噪声级）。
+
+### 核心模块零修改第十三次验证（洞见九）
+所有 `src/` 文件未修改。
+
+详见 `devlog/step15-findings.md`。
+
+## Step 15 实验结果
+
+| 指标 | 值 |
+|------|------|
+| A: Single+Isolated 准确率 | 51.0% |
+| B: Single+Connected 准确率 | 51.2% |
+| C: WTA+Isolated 准确率 | 82.0% |
+| D: WTA+Connected 准确率 | 80.3% |
+| Lateral 增益 (Single) | +0.2% |
+| Lateral 增益 (WTA) | -1.7% |
+| WTA 增益 (Isolated) | +31.0% |
+| WTA 增益 (Connected) | +29.1% |
+| 交互效应 | -1.9% |
+| 总节点数 (Phase C/D) | 32（4×8）|
+| 分裂事件 | 28/28 |
+| Lateral 误差变化 | +13.2%（发散）|
+| 核心模块零修改 | 是（第 13 次）|
+| 测试总数 | 606（+22）|
 
 ## Step 14 新增
 - `experiments/step14_combined_wta_lateral.py` — 3×3 GoL WTA+Lateral 组合实验（**新建**）
@@ -484,13 +531,14 @@ Deepen 后误差升 270%，但最终降至基线的 44%（0.0135→0.0059）。
 - [x] Step 12 完成：多 Tile WTA + 537 测试通过（2026-03-09）
 - [x] Step 13 完成：GoL 多 Tile Lateral + 560 测试通过（2026-03-10）
 - [x] Step 14 完成：3×3 GoL + WTA + Lateral 组合验证 + 584 测试通过（2026-03-10）
+- [x] Step 15 完成：MNIST Multi-Tile + WTA + Lateral 组合验证 + 606 测试通过（2026-03-10）
 
 ## 下一步：Phase 3 继续
 
-Step 14 验证了 3×3 网格扩展性和 WTA+lateral 组合不退化。GoL 数据域不驱动 WTA 生长（信息同质性），但机制可组合性确认。
+Step 14+15 共同验证了洞见二十一（WTA 生长前提 = 信息多样性）和洞见二十二（机制可组合不退化），在 GoL（同质）和 MNIST（多样）两个互补数据域上完成。
 下一步可考虑：
-- MNIST 多 Tile + WTA + lateral 组合（信息多样性场景下验证完整组合）
 - 跨 Tile 路由机制（需解决不同视野下感知误差不可比的问题）
+- 更大规模组合（3×3 MNIST、更多 Tile）
 - 参考 spec 相关章节规划
 
 ## Phase 2 路线图

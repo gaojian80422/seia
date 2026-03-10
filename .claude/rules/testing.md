@@ -41,6 +41,7 @@
 | Step 12 | MNIST | 多Tile WTA | Per-Tile WTA+跨Tile聚合≥75% | 已通过（80.8%） |
 | Step 13 | GoL 16×16 | 多Tile Lateral | 动态场景lateral有效 | 已通过（+0.8%） |
 | Step 14 | GoL 24×24 | 3×3组合验证 | WTA+lateral不退化+3×3扩展 | 4/6 通过 |
+| Step 15 | MNIST 28×28 | 完整组合验证 | WTA活跃+lateral不退化+交互<2% | 已通过（6/6）|
 
 ## Step 开始前的检查清单（来自方法论洞见）
 1. **核心模块零修改假设**：先假设现有模块无需改动，被迫修改 = 架构缺陷信号（洞见九，稳定模式）
