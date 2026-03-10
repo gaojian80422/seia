@@ -59,7 +59,7 @@ class TestSingleCellLearning:
         cell = Cell(config)
         gen = ShiftSequenceGenerator(width=8)
 
-        for t in range(100):
+        for t in range(200):
             frame_t, frame_next = _shift_pair(gen, t)
             pred = cell.predict(frame_t)
             err = cell.compute_error(pred, frame_next)
@@ -67,7 +67,7 @@ class TestSingleCellLearning:
             z = cell.encode(frame_t)
             cell.record(err.item(), z)
 
-        assert cell.fm_balance > 0, "学习后 FM 应为正"
+        assert cell.fm_balance > 0, f"学习后 FM 应为正, got {cell.fm_balance}"
 
 
 class TestVerticalChainLearning:

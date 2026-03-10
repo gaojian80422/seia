@@ -81,6 +81,9 @@
 25. **Patch 信息量是分类准确率的真正瓶颈**：降低 PI 压缩率不等于提升准确率。当 Patch 太小（7×7 vs 14×14），判别信息不足使瓶颈从 PI 转移到输入端。网格粒度必须匹配数据空间相关距离。
     → spec §14.6 | 状态：初步 | [`25-patch-information-bottleneck.md`](methodology/25-patch-information-bottleneck.md)
 
+26. **分形自相似性是架构简化的核心杠杆**：系统在多尺度重复同一模式时，代码应在一处实现并复用。自治优于委托（Cell 管理自己的生命周期），统一优于区分（Link 不区分横向/纵向）。14→6 文件，源码 -78%，参数 -60%。
+    → principles §1+§8 | 状态：初步 | [`26-fractal-self-similarity.md`](methodology/26-fractal-self-similarity.md)
+
 ---
 
 ## 关联文档
@@ -90,5 +93,5 @@
 
 ---
 
-*最后更新: Step 19 完成 (2026-03-10)*
+*最后更新: Step 20 分形重设计完成 (2026-03-10)*
 *下次触发: 下一个 Step 完成后，或发现与上述洞见矛盾的新证据时*
