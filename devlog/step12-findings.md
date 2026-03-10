@@ -4,7 +4,7 @@
 - MNIST 28×28 → 2×2 网格，每 Tile 14×14 = 196 像素
 - 每 Tile 从 1 种子 → WTA 自主生长 → 最多 8 节点/Tile
 - 观察帧 206 维（196 感知 + 10 语义），PI = 8 维（25:1 压缩）
-- 不使用 lateral 连接（Step 11 洞见十九）
+- 不使用 lateral 连接（Step 11 洞见十九（methodology/19））
 - Phase A: 种子训练 1500 步 → Phase B: Per-Tile WTA 5000 步 → Phase C: 评估
 
 ## 核心结果

@@ -520,7 +520,7 @@ class TestPermanentFreeze:
 
 
 class TestAdaptiveThresholds:
-    """冻结/挑战自适应阈值测试（技术债务 #13，洞见七）。"""
+    """冻结/挑战自适应阈值测试（技术债务 #13，methodology/07）。"""
 
     def test_warmup_uses_absolute_fallback(self):
         """warmup 期间使用绝对值 fallback。"""

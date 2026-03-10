@@ -112,7 +112,7 @@ class TestHorizontalSplit:
 
 
 class TestAdaptiveHorizontalThreshold:
-    """横向分裂自适应阈值测试（洞见七）。"""
+    """横向分裂自适应阈值测试（methodology/07）。"""
 
     def test_warmup_uses_fallback(self):
         """warmup 期间使用绝对值 fallback。"""

@@ -10,7 +10,7 @@
 
 种子节点在第 49 步就触发了第一次分裂，936 步内达到 15 节点上限（MAX_NODES）。所有 14 次分裂都是自然触发（横向分裂，PI variance 超阈值），未使用 fallback 机制。
 
-这说明 MNIST 多类混合数据流的 PI variance 天然偏高——种子节点面对 10 种不同模式时，PI 输出高度不稳定，强烈驱动横向分裂。这与 PI 压缩效率决策树（洞见二）一致：高 PI MSE 期待横向分裂扩视野。
+这说明 MNIST 多类混合数据流的 PI variance 天然偏高——种子节点面对 10 种不同模式时，PI 输出高度不稳定，强烈驱动横向分裂。这与 PI 压缩效率决策树（洞见二（methodology/02））一致：高 PI MSE 期待横向分裂扩视野。
 
 ### 2. 自主生长超越手动分配（P0 关键验证）
 
@@ -40,7 +40,7 @@
 - 或者使用自适应冻结（P2 技术债 #13）
 - 当前不冻结不影响功能——评估时手动冻结所有节点
 
-### 5. 核心模块零修改第八次验证（洞见九）
+### 5. 核心模块零修改第八次验证（洞见九（methodology/09））
 
 experiment 脚本复用了 SEIANode、BifurcationTrigger、FreezingTracker、FMTracker、PredictionErrorRouter、MNISTGenerator 的公开接口，零核心代码修改。WTA 训练循环完全在实验脚本层实现。
 

@@ -3,7 +3,7 @@
 
 逐层冻结：预测误差持续低于阈值 → 冻结参数 + 快照特征身份码（spec §8.1-8.2）。
 原地挑战：冻结节点误差持续偏高 → 克隆变异挑战者分时比较（spec §8.3）。
-挑战者来源选择（spec §8.3.4，洞见五）：
+挑战者来源选择（spec §8.3.4，methodology/05）：
   - 误差轻微上升 → 克隆+变异
   - 误差剧烈飙升 → 从算子库检索
 """
@@ -58,7 +58,7 @@ class FreezingTracker:
         # 挑战者来源记录（"clone_mutate" 或 "library:op_XXXX"）
         self.challenger_source: str | None = None
 
-        # 冻结阈值自适应（洞见七，跟随 bifurcation.py 模式）
+        # 冻结阈值自适应（methodology/07，跟随 bifurcation.py 模式）
         self._freeze_error_warmup: list[float] = []
         self._adaptive_freeze_threshold: float | None = None
 
@@ -79,7 +79,7 @@ class FreezingTracker:
     def _update_adaptive_freeze_threshold(self, error: float) -> None:
         """每步收集误差 warmup 数据，warmup 完成后计算自适应冻结阈值。
 
-        跟随 bifurcation.py 的自适应模式（洞见七）。
+        跟随 bifurcation.py 的自适应模式（methodology/07）。
         """
         if self._adaptive_freeze_threshold is not None:
             return  # 已计算完毕
@@ -93,7 +93,7 @@ class FreezingTracker:
                 )
 
     def _get_freeze_threshold(self) -> float:
-        """获取冻结阈值（洞见七）。
+        """获取冻结阈值（methodology/07）。
 
         warmup 完成前使用绝对值 fallback，完成后使用自适应阈值。
         """
@@ -102,7 +102,7 @@ class FreezingTracker:
         return self.config.freeze_error_threshold
 
     def _get_challenge_threshold(self) -> float:
-        """获取挑战阈值（洞见七）。
+        """获取挑战阈值（methodology/07）。
 
         有 frozen_snapshot_error 时使用 snapshot × multiplier，否则用绝对值 fallback。
         """
@@ -205,7 +205,7 @@ class FreezingTracker:
         current_error: float | None = None,
         operator_library: OperatorLibrary | None = None,
     ) -> SEIANode:
-        """启动挑战过程（spec §8.3.4，洞见五）。
+        """启动挑战过程（spec §8.3.4，methodology/05）。
 
         挑战者来源选择：
         - 误差剧烈飙升（> frozen_error × dramatic_multiplier）且库中有相似算子 → 从库检索
@@ -224,7 +224,7 @@ class FreezingTracker:
         self.state = NodeState.CHALLENGED
         self._challenger_win_count = 0
 
-        # 来源决策（spec §8.3.4 + 洞见五）
+        # 来源决策（spec §8.3.4 + methodology/05）
         challenger = self._try_library_challenger(
             frozen_node, config, current_error, operator_library
         )

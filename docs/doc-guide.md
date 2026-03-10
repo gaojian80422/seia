@@ -10,7 +10,7 @@
 ## 目录结构
 
 ```
-PROGRESS.md          ← 当前状态（只保留最新，是恢复入口）
+PROGRESS.md          ← 上一个问题的解决状态，待解决问题和已完成问题（只保留最新，是恢复入口）
 CLAUDE.md            ← Claude Code 指令（不放项目内容）
 
 docs/
@@ -20,7 +20,6 @@ docs/
   conversation_history.md ← 设计对话记录
 
 .claude/rules/       ← 操作规则与经验（怎么用 & 踩过什么坑）
-  architecture.md    ← 架构约束 + PI 压缩经验
   freezing.md        ← 冻结/挑战操作规则 + 阈值经验
   mutation.md        ← 变异原语约束 + μ 值经验
   fm-metrics.md      ← FM 计算规则 + 数据域敏感度经验
@@ -31,25 +30,23 @@ docs/
 
 devlog/
   step0-findings.md  ← Step 0 实验发现与调试结论
-  step1-findings.md  ← （未来）Step 1 实验发现
   ...
-  methodology.md     ← 方法论与哲学洞见提炼（跨 Step 高层经验）
-  decision-*.md      ← （未来）跨 Step 的重要设计决策
+  methodology.md     ← 方法论与哲学洞见精炼汇总（索引，~90 行）
+  methodology/       ← 各洞见详情（每条一个文件 01-23 + chains.md + hypotheses.md）
+  decision-*.md      ← （跨 Step 的重要设计决策
 ```
 
 ### .claude/rules/ 与 spec.md 的关系
 - **spec.md** 定义"是什么"：技术设计规格（单一事实源）
-- **rules/** 定义"怎么用"和"踩过什么坑"：操作约束 + 实验经验 + 洞见引用
-- rules 不重述 spec 内容，只引用 spec 章节号（如"详见 spec §8"）
-- 新经验写入 rules，设计变更写入 spec
 
 ## 各文档职责
 
 ### PROGRESS.md — 项目状态快照
-- **内容**：当前阶段、当前状态、待解决问题、已完成列表、下一步
+- **内容**：当前阶段、当前状态（每 Step 一行）、待解决问题、已完成列表、下一步
 - **写入时机**：每个 Step 完成时、/clear 前
-- **不放什么**：详细分析、调试过程、历史决策理由（这些在 devlog）
-- **保持简洁**：只放最新状态，过期内容移到 devlog 或删除
+- **不放什么**：关键发现段落、实验结果表格、新增文件列表、已解决的历史阻塞项（这些在 devlog）
+- **保持简洁**：只放最新状态，总行数不超过 100 行。超过时审查是否有内容应只存在于 devlog
+- **防膨胀**：详细规则见 CLAUDE.md "PROGRESS.md 防膨胀规则"
 
 ### docs/spec.md — 技术规格（单一事实源）
 - **内容**：所有已确认的技术设计

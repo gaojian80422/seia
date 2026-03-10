@@ -205,7 +205,7 @@ def train_connected(
     关键设计：局部学习原则（spec §2.1）——
     - 每 Tile 只从自己的预测误差学习
     - lateral heads 只从横向预测误差学习
-    - 梯度不跨 Tile 流动（detach 隔离，洞见二十）
+    - 梯度不跨 Tile 流动（detach 隔离，methodology/20）
     - lateral 修正作为"自由信息"提供给 Tile
 
     训练流程：

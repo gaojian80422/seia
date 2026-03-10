@@ -13,7 +13,7 @@
 
 ### 1. Lateral 通信在动态场景有效（P0 关键验证）
 Connected MSE 0.116610 < Isolated MSE 0.117595，整体改善 +0.8%。
-验证了洞见十九的假设：lateral PI 交换在时空连续动态数据上有效，与 Step 11 MNIST 非重叠静态分类上无效形成正反对比。
+验证了洞见十九（methodology/19）的假设：lateral PI 交换在时空连续动态数据上有效，与 Step 11 MNIST 非重叠静态分类上无效形成正反对比。
 
 **根因**：GoL 相邻 Tile 共享物理边界（8 邻域规则），边界细胞需要跨 Tile 信息。PI 编码在训练数据上快速收敛（~500 步 MSE → 0），提供了稳定的预测目标。
 
@@ -44,7 +44,7 @@ detach 方案下 alpha 只参与 `z + alpha * err_detached` 的前向计算，�
 ### 7. GoL 数据保持动态（P3 观察）
 50 步平均数据方差 0.1846，远高于趋稳态阈值 0.01。wrap boundary + density=0.3 有效保持 GoL 动态。
 
-### 8. 核心模块零修改第十一次验证（洞见九）
+### 8. 核心模块零修改第十一次验证（洞见九（methodology/09））
 所有 `src/` 文件未修改。GoL 多 Tile lateral 训练完全在实验脚本层实现，复用 SEIANode、LateralConnection、GameOfLifeGenerator 公开接口。
 
 ## 实验数据

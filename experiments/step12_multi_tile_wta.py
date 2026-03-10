@@ -14,7 +14,7 @@ Step 12 将两者结合：每 Tile 内运行 WTA 竞争产生多个专化节点�
   Phase B: Per-Tile WTA 竞争（5000 步，Tile 内 WTA + 分裂 + 冻结）
   Phase C: 评估（Per-Tile WTA 路由 + 跨 Tile 聚合）
 
-不使用 lateral 连接（Step 11 已验证对静态分类无效，洞见十九）。
+不使用 lateral 连接（Step 11 已验证对静态分类无效，methodology/19）。
 核心模块零修改（第 10 次验证）。
 
 运行：bash -c 'source /root/gaojian/seia_env/enable && python3 experiments/step12_multi_tile_wta.py'

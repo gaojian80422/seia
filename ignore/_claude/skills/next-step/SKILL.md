@@ -3,7 +3,7 @@ name: next-step
 description: |
   开始下一个 Step 的完整工作流：读取进度 → 计划模式 → 执行 → 测试 → 记录 → 提炼 → 提交。
   新会话开始时、或用户说"开始下一步"/"继续"时使用。
-allowed-tools: Read, Write, Edit, Bash, Glob, Grep, Agent, EnterPlanMode, ExitPlanMode
+allowed-tools: All
 ---
 
 # 下一步工作流
@@ -18,7 +18,7 @@ allowed-tools: Read, Write, Edit, Bash, Glob, Grep, Agent, EnterPlanMode, ExitPl
    - 待解决的问题
    - Phase 路线图中的位置
 2. 读取最近的 `devlog/stepN-findings.md`（上一个 Step 的发现），了解上下文
-3. 读取 `devlog/methodology.md` 的关键洞见，作为设计约束
+3. 读取 `devlog/methodology.md` 精炼汇总（详情在 `devlog/methodology/`），作为设计约束
 4. 简要告知用户："当前在 Step X，下一步是 Step Y（目标：...）"
 
 ## 阶段 2：进入计划模式
@@ -84,7 +84,7 @@ allowed-tools: Read, Write, Edit, Bash, Glob, Grep, Agent, EnterPlanMode, ExitPl
 1. **分级**：逐一评估每个发现的问题级别（P0-P3）
 2. **P0/P1 解决**：
    - 分析根因
-   - 按顺序搜索方案：spec → methodology → 历史 findings → 设计新方案
+   - 按顺序搜索方案：spec → methodology/ 洞见文件 → 历史 findings → 设计新方案
    - 实施最小化修改
    - 重新运行测试/实验验证
    - 将完整解决过程（问题→根因→方案→验证）写入 devlog
@@ -103,7 +103,7 @@ allowed-tools: Read, Write, Edit, Bash, Glob, Grep, Agent, EnterPlanMode, ExitPl
    - 提交信息格式：`Step N 完成：<简要描述> + M 测试通过`
    - `git push`
 3. **执行 `/distill-insights`**（Step 完成 = 必然触发）：
-   - 提炼方法论洞见 → 更新 methodology.md
+   - 提炼方法论洞见 → 更新 `devlog/methodology/` 各文件 + `methodology.md` 汇总
    - **同步下游文档**（rules/*.md、PROGRESS.md 等，详见 distill-insights skill）
    - 自动提交并推送（distill-insights 内置）
 4. **汇报完成**：
@@ -125,4 +125,3 @@ allowed-tools: Read, Write, Edit, Bash, Glob, Grep, Agent, EnterPlanMode, ExitPl
 - 每个阶段之间可以有用户交互（讨论、调整方向）
 - **计划完成后默认自动执行**，仅在存在互斥方案取舍或与 spec 冲突时才暂停确认
 - 实验发现要**立即记录**，不要等到最后
-- 核心模块零修改优先：被迫修改 = 架构缺陷信号，需记录到 devlog

@@ -2,7 +2,7 @@
 Step 16: PI 宽度扩展 + 跨 Tile 置信度加权聚合。
 
 Step 12/15 验证了 Multi-Tile WTA 在 PI=8 下的表现（80.8%/82.0%）。
-弱类（3/5/8）准确率仅 55-68%，受限于 PI 8 维容量对视觉相似类的区分能力（洞见二/十七）。
+弱类（3/5/8）准确率仅 55-68%，受限于 PI 8 维容量对视觉相似类的区分能力（methodology/02、methodology/17）。
 
 本实验通过 2-factor 设计验证：
   Factor 1: PI 宽度（8 vs 16）— 测试 PI 容量对弱类的影响
@@ -13,7 +13,7 @@ Step 12/15 验证了 Multi-Tile WTA 在 PI=8 下的表现（80.8%/82.0%）。
 
 关键预测：
   - PI=16 弱类显著改善（压缩比 26:1 → 13:1）
-  - PI=16 WTA 生长可能更慢（PI 方差更低，洞见二十一）
+  - PI=16 WTA 生长可能更慢（PI 方差更低，methodology/21）
   - 加权聚合对不均匀 Tile 有正向增益
 
 核心模块零修改（第 14 次）。
@@ -293,7 +293,7 @@ def train_multi_tile_wta(
                     pi_out = winner_info["node"].encode(inp)
                 winner_info["bif_tracker"].record_step(loss_val, pi_out)
 
-                # PI variance 追踪（关键：验证洞见二十一）
+                # PI variance 追踪（关键：验证methodology/21）
                 pi_var = pi_out.var().item()
                 pi_variance_history[pos].append(pi_var)
 
@@ -561,8 +561,8 @@ def main():
         bar = "█" * int(acc_16 * 20)
         print(f"  类 {c}: PI=8 {acc_8:.0%} → PI=16 {acc_16:.0%} ({delta:+.1f}%) {bar}")
 
-    # 6. WTA 生长对比（洞见二十一验证）
-    print(f"\n  === WTA 生长对比（洞见二十一验证）===")
+    # 6. WTA 生长对比（methodology/21验证）
+    print(f"\n  === WTA 生长对比（methodology/21验证）===")
     for label, res in [("PI=8", res_pi8), ("PI=16", res_pi16)]:
         total_n = res["total_nodes"]
         splits = len(res["split_events"])

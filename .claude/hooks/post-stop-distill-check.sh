@@ -9,7 +9,7 @@ HAS_UNSTAGED=$(git -C "$PROJECT_ROOT" diff --name-only -- "devlog/step*-findings
 HAS_STAGED=$(git -C "$PROJECT_ROOT" diff --cached --name-only -- "devlog/step*-findings.md" 2>/dev/null)
 
 # 条件 2: findings 最后提交晚于 methodology 最后提交
-METH_COMMIT_TIME=$(git -C "$PROJECT_ROOT" log -1 --format="%ct" -- devlog/methodology.md 2>/dev/null || echo 0)
+METH_COMMIT_TIME=$(git -C "$PROJECT_ROOT" log -1 --format="%ct" -- devlog/methodology.md devlog/methodology/ 2>/dev/null || echo 0)
 FINDINGS_COMMIT_TIME=$(git -C "$PROJECT_ROOT" log -1 --format="%ct" -- "devlog/step*-findings.md" 2>/dev/null || echo 0)
 FINDINGS_NEWER=false
 if [ "$FINDINGS_COMMIT_TIME" -gt "$METH_COMMIT_TIME" ] 2>/dev/null; then

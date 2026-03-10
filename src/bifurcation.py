@@ -4,7 +4,7 @@
 纵向分裂：预测误差平台期触发（spec §4.1.1）。
 横向分裂：PI 方差（熵代理）激增触发（spec §4.1.2）。
 Phase 1 使用 PI 输出的时间方差作为不确定性代理。
-横向分裂阈值自适应：warmup 期收集基线，之后 mean + Z*std（洞见七）。
+横向分裂阈值自适应：warmup 期收集基线，之后 mean + Z*std（methodology/07）。
 """
 import statistics
 
@@ -34,7 +34,7 @@ class BifurcationTrigger:
             maxlen=config.pi_variance_window
         )
 
-        # 横向分裂自适应阈值（洞见七，类似 freezing.py 的自适应冻结阈值）
+        # 横向分裂自适应阈值（methodology/07，类似 freezing.py 的自适应冻结阈值）
         self._pi_var_warmup: list[float] = []  # warmup 期 PI 方差收集
         self._adaptive_beta: float | None = None  # 自适应阈值（warmup 后计算）
 
@@ -118,7 +118,7 @@ class BifurcationTrigger:
                 )
 
     def _get_horizontal_threshold(self) -> float:
-        """获取横向分裂阈值（洞见七）。
+        """获取横向分裂阈值（methodology/07）。
 
         warmup 完成前使用绝对值 fallback，完成后使用自适应阈值。
         """

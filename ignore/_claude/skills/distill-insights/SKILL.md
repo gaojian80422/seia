@@ -1,7 +1,7 @@
 ---
 name: distill-insights
 description: |
-  从实验发现中提炼方法论和哲学层面的经验教训，更新 devlog/methodology.md。
+  从实验发现中提炼方法论和哲学层面的经验教训，更新 devlog/methodology/ 各洞见文件及 devlog/methodology.md 精炼汇总。
   TRIGGER 主动提议触发: (1) 完成一个 Step 后; (2) devlog 新增 3+ 条发现后; (3) 某个 principles.md 原则被验证或证伪时; (4) /clear 前如有未提炼的发现。
   用户也可显式调用 /distill-insights。
 allowed-tools: Read, Write, Edit, Glob, Grep, Bash
@@ -22,7 +22,8 @@ allowed-tools: Read, Write, Edit, Glob, Grep, Bash
 
 阅读以下材料：
 - `devlog/stepN-findings.md` — 各 Step 的具体发现
-- `devlog/methodology.md` — 已有的方法论提炼（如存在）
+- `devlog/methodology.md` — 方法论精炼汇总（索引）
+- `devlog/methodology/` — 各洞见详情文件（01-23 + chains.md + hypotheses.md）
 - `docs/principles.md` — 原则手册（检查哪些被验证/证伪）
 - `PROGRESS.md` — 关键发现摘要
 
@@ -45,14 +46,12 @@ allowed-tools: Read, Write, Edit, Glob, Grep, Bash
 - 哪些设计参数需要注意？
 - 哪些假设可能在更复杂任务上失效？
 
-### 3. 更新 devlog/methodology.md
+### 3. 更新洞见文件
 
-按主题组织（非按时间），每条洞见包含：
-- **洞见标题**：一句话概括
-- **实验证据**：来自哪个 Step、哪条发现
-- **提炼**：方法论/哲学层面的普适经验
-- **指导意义**：对后续工作的具体指导
-- **状态**：`初步` / `多次验证` / `需修正`
+- **新增洞见**：在 `devlog/methodology/` 下创建新文件（如 `24-xxx.md`），包含：洞见标题、实验证据、提炼、指导意义、状态
+- **修正已有洞见**：更新对应 `devlog/methodology/XX-*.md` 文件
+- **同步汇总**：更新 `devlog/methodology.md` 精炼索引（每条 2-3 行摘要）
+- **逻辑链/假设表**：如有变更，更新 `devlog/methodology/chains.md` 或 `hypotheses.md`
 
 ### 4. 交叉检查
 
@@ -62,24 +61,14 @@ allowed-tools: Read, Write, Edit, Glob, Grep, Bash
 
 ### 5. 同步下游文档
 
-methodology.md 的洞见被多个文档引用，更新后必须同步。按以下优先级逐个检查，**只更新与本次变更的洞见相关的部分**：
+methodology 的洞见被多个文档引用（引用格式：文档中 `洞见N（methodology/NN）`，代码中 `methodology/NN`），更新后必须同步。按以下优先级逐个检查，**只更新与本次变更的洞见相关的部分**：
 
-**优先级 A（必须同步）**：
+**必须同步**：
 
-| 文件 | 引用的洞见 | 检查内容 |
-|------|-----------|---------|
-| `.claude/rules/freezing.md` | 五、七 | 阈值自适应策略表、挑战触发经验 |
-| `.claude/rules/testing.md` | 二、四、七、九、十 | Step 开始前的检查清单（5 项）、成功标准状态 |
-| `.claude/rules/architecture.md` | 二 | PI 压缩效率决策树 |
-| `.claude/rules/fm-metrics.md` | 八 | FM 数据域敏感度策略 |
-
-**优先级 B（应该同步）**：
-
-| 文件 | 引用的洞见 | 检查内容 |
-|------|-----------|---------|
-| `.claude/rules/mutation.md` | 六 | μ 值适配指南、跨域验证记录 |
-| `.claude/rules/observation-frame.md` | 十 | 数据新鲜度检测策略 |
-| `PROGRESS.md` | 七、十 | 待解决问题状态 |
+| 文件 | 检查内容 |
+|------|---------|
+| `.claude/rules/testing.md` | 成功标准状态 |
+| `PROGRESS.md` | 待解决问题状态、关键发现摘要 |
 
 **同步规则**：
 - 只修改与本次更新/新增的洞见直接相关的段落
@@ -91,14 +80,14 @@ methodology.md 的洞见被多个文档引用，更新后必须同步。按以�
 ### 5.5 同步一致性检查
 
 快速验证同步后的一致性：
-- 检查更新过的文件中引用的洞见编号是否与 methodology.md 匹配
+- 检查更新过的文件中引用的洞见编号是否与 methodology/ 各文件匹配
 - 检查同一洞见在不同文件中的描述是否一致（如阈值数值、策略名称）
 - 如发现不一致，立即修正
 
 ### 6. 自动提交
 
 将所有变更提交到 git 并推送：
-- `git add` 本次修改的所有文件（methodology.md + 同步更新的下游文档）
+- `git add` 本次修改的所有文件（methodology.md + methodology/*.md + 同步更新的下游文档）
 - 提交信息格式：`更新方法论提炼：<简要描述变更内容>`
 - 提交后 `git push`
 

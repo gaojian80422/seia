@@ -8,7 +8,7 @@
 4. Narrow（缩窄）：移除低活跃度神经元
 
 外科手术模式：mutation.py 外部操作 node 的 encoder/decoder，不修改 node.py。
-依据：洞见九（核心模块零修改）+ freezing.py 访问 node.encoder 的先例。
+依据：methodology/09（核心模块零修改）+ freezing.py 访问 node.encoder 的先例。
 """
 import copy
 from collections import deque

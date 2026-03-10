@@ -133,7 +133,7 @@ class TestFreezeToLibrary:
 # ====== Functional 测试：挑战者来源选择 ======
 
 class TestChallengerSourceSelection:
-    """挑战者来源选择逻辑（spec §8.3.4 + 洞见五）。"""
+    """挑战者来源选择逻辑（spec §8.3.4 + methodology/05）。"""
 
     def test_clone_mutate_when_no_library(self):
         """无库时始终克隆+变异。"""

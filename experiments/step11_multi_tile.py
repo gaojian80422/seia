@@ -38,7 +38,7 @@ LR = 5e-4
 SEMANTIC_WEIGHT = 20.0  # 语义区域权重放大（10/206 ≈ 4.9%）
 ISOLATED_STEPS = 3000
 CONNECTED_STEPS = 5000
-BLOCK_SIZE = 10  # 同类连续样本数（经验值 ≈ 类数量，洞见十六）
+BLOCK_SIZE = 10  # 同类连续样本数（经验值 ≈ 类数量，methodology/16）
 LATERAL_LR = 1e-3  # lateral 参数学习率
 
 # 评估参数
@@ -124,7 +124,7 @@ def create_train_mask() -> torch.Tensor:
 
 
 def apply_input_semantic_dropout(frame: torch.Tensor) -> torch.Tensor:
-    """输入帧语义区域置零（分类模式，洞见十五）。"""
+    """输入帧语义区域置零（分类模式，methodology/15）。"""
     out = frame.clone()
     out[PERCEPTION_WIDTH:] = 0.0
     return out

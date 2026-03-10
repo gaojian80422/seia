@@ -17,7 +17,7 @@ B3/S23→B36/S23 不重置数据：误差保持 0.0078 不变，200 步不触发
 
 **洞见**：GoL 的规则漂移效果高度依赖当前状态。稳态区域对规则变化不敏感。Step 2 的挑战实验使用了活跃的初始状态才有效。
 
-## 发现 3：核心模块零修改第四次验证（洞见九）
+## 发现 3：核心模块零修改第四次验证（洞见九（methodology/09））
 
 node.py, fm.py, bifurcation.py, lateral.py, vertical.py, mutation.py, data.py, topology.py 全部零修改。operator_library.py 独立新模块，freezing.py 仅最小扩展（增加可选参数，完全向后兼容）。
 

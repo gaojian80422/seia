@@ -5,7 +5,7 @@
 - `src/config.py`：+6 个 warmup 配置字段（默认 `warmup_enabled=False`，向后兼容）
 - `tests/test_warmup.py`：14 个单元测试
 - `experiments/step8_mnist_growth.py`：MNIST 持续生长实验
-- 核心模块零修改（第 6 次验证洞见九）
+- 核心模块零修改（第 6 次验证洞见九（methodology/09））
 
 ## 热身机制验证
 - InputSnapshotBuffer 正常收集帧对，deque 溢出丢弃旧帧

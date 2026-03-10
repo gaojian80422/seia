@@ -3,7 +3,7 @@ Step 15: MNIST 多 Tile + WTA + Lateral 完整组合验证。
 
 Step 14 在 GoL（信息同质）上验证了 WTA+lateral 不退化，但两机制均不活跃。
 Step 15 在 MNIST（信息多样）上做互补验证：WTA 应活跃生长，lateral 预期无效但不退化。
-洞见二十二"机制可组合性"的关键补充验证。
+methodology/22"机制可组合性"的关键补充验证。
 
 2×2 Factorial 设计（同 Step 14 模式）：
 
