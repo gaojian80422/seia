@@ -23,12 +23,8 @@ seia/
 │   │   └── review-architecture/SKILL.md # 架构对齐审查
 │   └── agents/                        # 子 agent
 │       └── codebase-explorer.md       # 代码探索 agent（只读）
-├── src/                               # 核心源码（待实现）
-├── tests/                             # 测试（待实现）
-├── experiments/                       # 实验脚本（待实现）
-└── data/                              # 数据（待生成）
+├── src/                               # 核心源码
+├── tests/                             # 测试
+├── experiments/                       # 实验脚本
+└── data/                              # 数据
 ```
-
-## 使用方式
-
-1. 第一个任务：解决 PROGRESS.md 中的 #1（预测编码更新规则），然后实现种子节点并在 1D 位移数据上验证
