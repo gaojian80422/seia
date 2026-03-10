@@ -57,8 +57,8 @@
 17. **结构加深的价值取决于信息瓶颈位置**：宽度不足加宽，深度不足加深，不能错位。有损压缩冻结后下游无法恢复丢失信息。
     → principles §8 | 状态：初步 | [`17-depth-vs-bottleneck.md`](methodology/17-depth-vs-bottleneck.md)
 
-18. **跨节点比较必须在数据空间进行**：感知误差同视野可比（77.6%），跨视野失效。表示空间几何不反映功能等价性。
-    → principles §8 | 状态：多次验证+边界条件 | [`18-comparison-in-data-space.md`](methodology/18-comparison-in-data-space.md)
+18. **跨节点比较必须在数据空间进行**：感知误差同视野可比（77.6%），跨视野失效。对称配置简单平均最优，非对称待验证。
+    → principles §8 | 状态：多次验证+边界条件+修正 | [`18-comparison-in-data-space.md`](methodology/18-comparison-in-data-space.md)
 
 19. **Lateral 通信有效性取决于空间相关性**：时空连续数据有效，独立 patch 静态分类无效。增益 ∝ 边界缺失严重度 × 修正边际价值。
     → spec §5.2.1 | 状态：多次验证 | [`19-lateral-spatial-correlation.md`](methodology/19-lateral-spatial-correlation.md)
@@ -72,8 +72,11 @@
 22. **机制可组合性 = 无害旁路**：梯度隔离确保不同机制互不干扰。先预装，后由数据选择激活。
     → principles §1 | 状态：多次验证 | [`22-composable-harmless-bypass.md`](methodology/22-composable-harmless-bypass.md)
 
-23. **WTA 专化转移瓶颈位置**：集体智慧消解 PI 瓶颈，增加 PI 宽度边际收益趋零。跨 Tile 聚合需语义级置信度。
-    → principles §1 | 状态：初步 | [`23-wta-bottleneck-shift.md`](methodology/23-wta-bottleneck-shift.md)
+23. **WTA 专化转移瓶颈位置**：集体智慧消解 PI 瓶颈，增加 PI 宽度边际收益趋零。对称配置简单平均已最优。
+    → principles §1 | 状态：多次验证 | [`23-wta-bottleneck-shift.md`](methodology/23-wta-bottleneck-shift.md)
+
+24. **对称配置下加权聚合必然退化或等效**：信息源质量近似时，任何置信度加权都引入噪声。归一化不能拯救不相关的度量。
+    → principles §1 | 状态：初步 | [`24-symmetric-aggregation.md`](methodology/24-symmetric-aggregation.md)
 
 ---
 
@@ -84,5 +87,5 @@
 
 ---
 
-*最后更新: Step 16 完成后重构为精炼汇总 (2026-03-10)*
+*最后更新: Step 17 完成 (2026-03-10)*
 *下次触发: 下一个 Step 完成后，或发现与上述洞见矛盾的新证据时*
