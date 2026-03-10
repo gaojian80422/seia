@@ -1,7 +1,7 @@
 # SEIA 项目进度
 
 ## 当前阶段
-**Phase 3 进行中**。Step 15（MNIST Multi-Tile + WTA + Lateral 完整组合验证）完成。
+**Phase 3 进行中**。Step 16（PI 宽度扩展 + 跨 Tile 置信度加权聚合）完成。
 
 ## 当前状态
 - Step 0-3（Phase 1）全部验证通过
@@ -17,10 +17,54 @@
 - Step 13（GoL 多 Tile Lateral）验证通过：5/5 标准达成
 - Step 14（3×3 GoL + WTA + Lateral 组合）完成：4/6 标准达成（GoL 不驱动 WTA 生长）
 - Step 15（MNIST Multi-Tile + WTA + Lateral 组合）验证通过：6/6 标准达成
+- Step 16（PI 宽度 + 跨 Tile 加权聚合）完成：2/5 标准达成（PI 宽度效应微弱，加权聚合退化）
 - 核心代码：`src/{config,data,node,fm,lateral,topology,bifurcation,freezing,vertical,mutation,operator_library,warmup,routing}.py`
-- 实验脚本：`experiments/{step0_1d_shift,step1_rule110,step2_game_of_life,step3_heat_diffusion,step4_reaction_diffusion,step5_mutation,step6_operator_library,step7_mnist,step8_mnist_growth,step9_routing,step10_autonomous_growth,step11_multi_tile,step12_multi_tile_wta,step13_gol_lateral,step14_combined_wta_lateral,step15_mnist_combined}.py`
-- 606 个测试通过（584 旧 + 22 新）
+- 实验脚本：`experiments/{step0_1d_shift,step1_rule110,step2_game_of_life,step3_heat_diffusion,step4_reaction_diffusion,step5_mutation,step6_operator_library,step7_mnist,step8_mnist_growth,step9_routing,step10_autonomous_growth,step11_multi_tile,step12_multi_tile_wta,step13_gol_lateral,step14_combined_wta_lateral,step15_mnist_combined,step16_pi_width_routing}.py`
+- 631 个测试通过（606 旧 + 25 新）
 - 上次更新：2026-03-10
+
+## Step 16 新增
+- `experiments/step16_pi_width_routing.py` — PI 宽度 + 跨 Tile 聚合实验（**新建**）
+  - 2-factor 设计：PI 宽度（8 vs 16）× 聚合方式（简单平均 vs 置信度加权）
+  - MNIST 28×28 → 2×2 网格（每 Tile 14×14），Per-Tile WTA（最多 8 节点/Tile）
+  - Phase A(PI=8 训练) / Phase B(PI=16 训练) / Phase C(4 条件评估) / Phase D(比较分析)
+- `tests/test_step16.py` — 25 个测试（21 quick + 4 functional）
+- `devlog/step16-findings.md` — 实验发现
+
+## Step 16 关键发现
+
+### PI 宽度加倍仅提升 +0.4%（P3 观察，洞见二十三）
+PI=16 简单平均 81.2% vs PI=8 简单平均 80.8%（+0.4%，统计误差范围内）。在 WTA 多节点场景中，每节点专化 2-3 类，PI=8 已够用。**WTA 专化本身是"等效 PI 宽度扩展"**——增加物理 PI 宽度的边际收益随 WTA 节点数增加而递减。
+
+### 置信度加权聚合退化 -2.3%（P1 重要发现，洞见二十三）
+感知区域预测误差在跨 Tile 场景中不是好的置信度代理。空白背景 Tile 误差极低但语义无信息量，加权聚合过度信任"容易预测但无语义信息"的 Tile。感知误差在**同视野节点间可比**（Step 9 路由有效），在**跨视野场景失效**——误差反映输入复杂度而非预测能力。
+
+### WTA 生长动态在 PI=8/16 下完全一致（P3 观察，修正洞见二十一预测）
+两种 PI 宽度下均 28 次分裂、全部 Tile 填满。PI 方差 PI=8 0.254 vs PI=16 0.153（-40%），但自适应阈值同步调低 → 分裂速度不变。WTA 生长取决于**相对波动率**而非绝对方差。
+
+### 核心模块零修改第十四次验证（洞见九）
+所有 `src/` 文件未修改。
+
+详见 `devlog/step16-findings.md`。
+
+## Step 16 实验结果
+
+| 指标 | 值 |
+|------|------|
+| PI=8 简单平均准确率 | 80.8% |
+| PI=8 加权平均准确率 | 78.5% |
+| PI=16 简单平均准确率 | 81.2% |
+| PI=16 加权平均准确率 | 80.3% |
+| PI 宽度提升（最佳 vs 最佳）| +0.4% |
+| 加权 vs 简单（PI=8）| -2.3% |
+| 加权 vs 简单（PI=16）| -0.9% |
+| PI=8 弱类平均（简单）| 70.3% |
+| PI=16 弱类平均（简单）| 71.3% |
+| PI=8/PI=16 总节点数 | 32/32（4×8）|
+| PI=8/PI=16 分裂事件 | 28/28 |
+| PI 方差（PI=8/16 后 100 步）| 0.254 / 0.153 |
+| 核心模块零修改 | 是（第 14 次）|
+| 测试总数 | 631（+25）|
 
 ## Step 15 新增
 - `experiments/step15_mnist_combined.py` — MNIST WTA+Lateral 组合实验（**新建**）
@@ -513,6 +557,11 @@ Deepen 后误差升 270%，但最终降至基线的 44%（0.0135→0.0059）。
 **影响**：实际需求已被规避——路由用感知误差而非 PI 编码。
 **行动**：维持现状。若未来需要跨源知识迁移，再考虑功能性指标方案。
 
+#### #18 跨 Tile 置信度度量（P2，Step 16 发现）
+**现状**：感知区域预测误差在跨 Tile 聚合中退化 -2.3%（空白 Tile 误差低但无语义信息）。同视野节点间可比（Step 9），跨视野失效。
+**方案**：(1) 语义区域最大输出值作为置信度；(2) 语义预测的熵（低熵=高置信）；(3) Per-Tile 误差归一化（减历史平均后比较）。
+**行动**：下个需要跨 Tile 聚合的 Step 中验证替代方案。
+
 #### #17 旧数据低频回放（P3，spec §15.1）
 **现状**：完全未实现。防遗忘已由冻结机制覆盖（§15.4），跨域共性发现的前提不满足（无多域同训、PI 编码跨源不可比）。
 **行动**：Phase 3 多模态融合或首次多域同训时实现。方案为实验脚本层 DataMixer，核心模块零修改。
@@ -532,14 +581,16 @@ Deepen 后误差升 270%，但最终降至基线的 44%（0.0135→0.0059）。
 - [x] Step 13 完成：GoL 多 Tile Lateral + 560 测试通过（2026-03-10）
 - [x] Step 14 完成：3×3 GoL + WTA + Lateral 组合验证 + 584 测试通过（2026-03-10）
 - [x] Step 15 完成：MNIST Multi-Tile + WTA + Lateral 组合验证 + 606 测试通过（2026-03-10）
+- [x] Step 16 完成：PI 宽度扩展 + 跨 Tile 聚合实验 + 631 测试通过（2026-03-10）
 
 ## 下一步：Phase 3 继续
 
-Step 14+15 共同验证了洞见二十一（WTA 生长前提 = 信息多样性）和洞见二十二（机制可组合不退化），在 GoL（同质）和 MNIST（多样）两个互补数据域上完成。
+Step 16 揭示了三个重要设计边界：(1) WTA 专化使 PI 宽度不再是瓶颈，(2) 感知误差在跨视野场景不可比，(3) WTA 生长取决于相对波动率而非绝对方差。
 下一步可考虑：
-- 跨 Tile 路由机制（需解决不同视野下感知误差不可比的问题）
-- 更大规模组合（3×3 MNIST、更多 Tile）
-- 参考 spec 相关章节规划
+- 语义级跨 Tile 置信度度量（解决 #18）
+- 3×3 MNIST 更大规模扩展
+- 新数据域引入（spec §15.2 阶段三：CIFAR-10 或其他更复杂数据）
+- 结构生长策略自动选择（横向 vs 纵向）
 
 ## Phase 2 路线图
 
