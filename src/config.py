@@ -39,6 +39,10 @@ class SEIAConfig:
     clone_sigma: float = 0.01
     spawn_cost: float = 0.0
 
+    # 对抗编码器（spec §5.0）
+    unit_type: str = "standard"        # "standard" 或 "adversarial"
+    lr_neg_ratio: float = 0.3          # 负向路径学习率 = lr * lr_neg_ratio
+
     def __post_init__(self):
         assert self.pi_width > 0, f"pi_width 必须 > 0, got {self.pi_width}"
         assert self.input_width >= self.pi_width, (
@@ -48,3 +52,13 @@ class SEIAConfig:
         assert self.history_window > 0
         assert self.freeze_patience >= 0
         assert 0 <= self.alpha_max
+        assert self.unit_type in ("standard", "adversarial"), (
+            f"unit_type 必须是 'standard' 或 'adversarial', got '{self.unit_type}'"
+        )
+        assert 0 < self.lr_neg_ratio <= 1.0, (
+            f"lr_neg_ratio 必须在 (0, 1.0], got {self.lr_neg_ratio}"
+        )
+        if self.unit_type == "adversarial":
+            assert self.pi_width >= 2, (
+                f"对抗模式要求 pi_width >= 2, got {self.pi_width}"
+            )

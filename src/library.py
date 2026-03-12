@@ -121,7 +121,11 @@ class Library:
         cell.decoder = copy.deepcopy(entry.decoder)
         for p in cell._all_params():
             p.requires_grad = True
-        cell.optimizer = torch.optim.Adam(cell._all_params(), lr=config.lr)
+        cell.optimizer = torch.optim.Adam(cell._pos_params(), lr=config.lr)
+        if config.unit_type == "adversarial":
+            cell._neg_optimizer = torch.optim.Adam(
+                cell._neg_params(), lr=config.lr * config.lr_neg_ratio
+            )
         return cell
 
     def get_entry(self, op_id: str) -> OperatorEntry | None:

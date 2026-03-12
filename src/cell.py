@@ -19,6 +19,7 @@ import torch
 import torch.nn as nn
 
 from src.config import SEIAConfig
+from src.adversarial_encoder import AdversarialEncoder
 
 
 class CellState(Enum):
@@ -47,14 +48,16 @@ class Cell:
         self.state = CellState.ACTIVE
 
         # 计算核心：encoder → PI → decoder（spec §3.3）
-        self.encoder = nn.Sequential(
-            nn.Linear(config.input_width, config.pi_width),
-            nn.Tanh(),
-        )
+        self.encoder = self._create_encoder(config)
         self.decoder = nn.Linear(config.pi_width, config.input_width)
 
         # 独立 optimizer——局部更新，禁止跨节点（spec §2.1）
-        self.optimizer = torch.optim.Adam(self._all_params(), lr=config.lr)
+        self.optimizer = torch.optim.Adam(self._pos_params(), lr=config.lr)
+        self._neg_optimizer: torch.optim.Optimizer | None = None
+        if config.unit_type == "adversarial":
+            self._neg_optimizer = torch.optim.Adam(
+                self._neg_params(), lr=config.lr * config.lr_neg_ratio
+            )
 
         # 自监控：统一历史
         self.error_history: list[float] = []
@@ -78,9 +81,31 @@ class Cell:
         self.children: list[Cell] = []
         self.child_links: list = []  # list[Link]，延迟导入避免循环
 
+    @staticmethod
+    def _create_encoder(config: SEIAConfig) -> nn.Module:
+        """根据 unit_type 创建编码器。"""
+        if config.unit_type == "adversarial":
+            return AdversarialEncoder(config.input_width, config.pi_width)
+        return nn.Sequential(
+            nn.Linear(config.input_width, config.pi_width),
+            nn.Tanh(),
+        )
+
+    def _pos_params(self) -> list[nn.Parameter]:
+        """正向可训练参数（编码器正向 + 解码器）。"""
+        if isinstance(self.encoder, AdversarialEncoder):
+            return self.encoder.pos_parameters() + list(self.decoder.parameters())
+        return list(self.encoder.parameters()) + list(self.decoder.parameters())
+
+    def _neg_params(self) -> list[nn.Parameter]:
+        """负向可训练参数（仅对抗模式有值）。"""
+        if isinstance(self.encoder, AdversarialEncoder):
+            return self.encoder.neg_parameters()
+        return []
+
     def _all_params(self) -> list[nn.Parameter]:
         """所有可训练参数。"""
-        return list(self.encoder.parameters()) + list(self.decoder.parameters())
+        return self._pos_params() + self._neg_params()
 
     # ===== 核心接口（分形模式）=====
 
@@ -116,11 +141,22 @@ class Cell:
         return err.mean()
 
     def learn(self, error: torch.Tensor) -> float:
-        """局部梯度下降更新（spec §2.1）。冻结态跳过更新。"""
+        """局部梯度下降更新（spec §2.1）。冻结态跳过更新。
+
+        对抗模式：正向参数梯度下降，负向参数梯度上升（取反梯度后 step）。
+        """
         if self.state == CellState.FROZEN:
             return error.item()
         self.optimizer.zero_grad()
+        if self._neg_optimizer is not None:
+            self._neg_optimizer.zero_grad()
         error.backward()
+        # 负向路径：取反梯度实现梯度上升
+        if self._neg_optimizer is not None:
+            for p in self._neg_params():
+                if p.grad is not None:
+                    p.grad.neg_()
+            self._neg_optimizer.step()
         self.optimizer.step()
         return error.item()
 
@@ -222,24 +258,33 @@ class Cell:
         for p in child._all_params():
             noise = torch.randn_like(p.data) * sigma
             p.data = p.data * (1 - mu) + noise * mu
-        child.optimizer = torch.optim.Adam(child._all_params(), lr=cfg.lr)
+        child.optimizer = torch.optim.Adam(child._pos_params(), lr=cfg.lr)
+        if cfg.unit_type == "adversarial":
+            child._neg_optimizer = torch.optim.Adam(
+                child._neg_params(), lr=cfg.lr * cfg.lr_neg_ratio
+            )
         return child
 
     # ===== 状态管理 =====
 
     def get_state(self) -> dict:
         """保存完整状态（spec §16 持续演化，永不归零）。"""
-        return {
+        state = {
             "encoder": self.encoder.state_dict(),
             "decoder": self.decoder.state_dict(),
             "optimizer": self.optimizer.state_dict(),
         }
+        if self._neg_optimizer is not None:
+            state["neg_optimizer"] = self._neg_optimizer.state_dict()
+        return state
 
     def load_state(self, state: dict) -> None:
         """加载状态。"""
         self.encoder.load_state_dict(state["encoder"])
         self.decoder.load_state_dict(state["decoder"])
         self.optimizer.load_state_dict(state["optimizer"])
+        if self._neg_optimizer is not None and "neg_optimizer" in state:
+            self._neg_optimizer.load_state_dict(state["neg_optimizer"])
 
     @property
     def param_count(self) -> int:
