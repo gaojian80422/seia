@@ -1012,3 +1012,257 @@ class MNISTGenerator:
         self._class_order_idx = 0
         self._current_class = self._class_order[0]
         self._advance()
+
+
+class WaveformGenerator:
+    """合成波形流式生成器。
+
+    10 类波形（正弦/方波/三角波等），长度 784，值域 [0,1]。
+    每个实例带随机相位、幅度抖动和噪声，保证同类不完全相同。
+    接口与 MNISTGenerator 一致：step() 返回 (input_frame, target_frame)。
+    """
+
+    WAVE_LENGTH = 784
+    NUM_CLASSES = 10
+
+    def __init__(
+        self,
+        perception_width: int = 784,
+        semantic_width: int = 10,
+        block_size: int = 100,
+        seed: int = 42,
+        semantic_weight: float = 1.0,
+        input_semantic_dropout: float = 1.0,
+        noise_std: float = 0.05,
+    ):
+        self.perception_width = perception_width
+        self.semantic_width = semantic_width
+        self.block_size = block_size
+        self.semantic_weight = semantic_weight
+        self.input_semantic_dropout = input_semantic_dropout
+        self.noise_std = noise_std
+
+        self._rng = torch.Generator()
+        if seed is not None:
+            self._rng.manual_seed(seed)
+        self._class_order = list(range(self.NUM_CLASSES))
+        self._class_order_idx = 0
+        self._current_class = self._class_order[0]
+        self._block_position = 0
+        self._current_frame: torch.Tensor | None = None
+        self._advance()
+
+    @property
+    def frame_width(self) -> int:
+        return self.perception_width + self.semantic_width
+
+    @property
+    def current_class(self) -> int:
+        return self._current_class
+
+    def _generate_waveform(self, cls: int) -> torch.Tensor:
+        """生成指定类别的波形样本。"""
+        n = self.WAVE_LENGTH
+        t = torch.linspace(0, 1, n)
+        phase = torch.rand(1, generator=self._rng).item() * 2 * math.pi
+        amp = 0.8 + torch.rand(1, generator=self._rng).item() * 0.4
+
+        if cls == 0:  # 低频正弦 (2 cycles)
+            w = amp * torch.sin(2 * math.pi * 2 * t + phase)
+        elif cls == 1:  # 高频正弦 (8 cycles)
+            w = amp * torch.sin(2 * math.pi * 8 * t + phase)
+        elif cls == 2:  # 方波 (4 cycles)
+            w = amp * torch.sign(torch.sin(2 * math.pi * 4 * t + phase))
+        elif cls == 3:  # 三角波 (4 cycles)
+            saw = 2 * ((4 * t + phase / (2 * math.pi)) % 1) - 1
+            w = amp * (2 * torch.abs(saw) - 1)
+        elif cls == 4:  # 锯齿波 (4 cycles)
+            w = amp * (2 * ((4 * t + phase / (2 * math.pi)) % 1) - 1)
+        elif cls == 5:  # 线性啁啾 (1->10 Hz)
+            freq = 1 + 9 * t
+            w = amp * torch.sin(2 * math.pi * freq * t + phase)
+        elif cls == 6:  # 双音 (3+7 Hz)
+            w = amp * 0.5 * (
+                torch.sin(2 * math.pi * 3 * t + phase)
+                + torch.sin(2 * math.pi * 7 * t + phase * 1.3)
+            )
+        elif cls == 7:  # 调幅正弦
+            carrier = torch.sin(2 * math.pi * 8 * t + phase)
+            modulator = 0.5 + 0.5 * torch.sin(2 * math.pi * 1 * t)
+            w = amp * carrier * modulator
+        elif cls == 8:  # 衰减振荡
+            decay = torch.exp(-3 * t)
+            w = amp * decay * torch.sin(2 * math.pi * 6 * t + phase)
+        elif cls == 9:  # 脉冲序列 (5 pulses)
+            w = torch.zeros(n)
+            pulse_w = n // 20
+            for i in range(5):
+                center = int(n * (i + 0.5) / 5)
+                start = max(0, center - pulse_w // 2)
+                end = min(n, center + pulse_w // 2)
+                w[start:end] = amp
+        else:
+            w = torch.zeros(n)
+
+        noise = torch.randn(n, generator=self._rng) * self.noise_std
+        w = w + noise
+        w = (w - w.min()) / (w.max() - w.min() + 1e-8)
+        return w
+
+    def _make_frame(self, waveform: torch.Tensor, label: int) -> torch.Tensor:
+        one_hot = torch.zeros(self.semantic_width)
+        one_hot[label] = 1.0
+        return torch.cat([waveform, one_hot])
+
+    def _advance(self) -> None:
+        if self._block_position >= self.block_size:
+            self._class_order_idx = (self._class_order_idx + 1) % len(self._class_order)
+            self._current_class = self._class_order[self._class_order_idx]
+            self._block_position = 0
+        waveform = self._generate_waveform(self._current_class)
+        self._current_frame = self._make_frame(waveform, self._current_class)
+        self._block_position += 1
+
+    def step(self) -> tuple[torch.Tensor, torch.Tensor]:
+        """前进一步，返回 (输入帧, 目标帧)。与 MNISTGenerator 接口一致。"""
+        current = self._current_frame.clone()
+        if self.input_semantic_dropout > 0:
+            if self.input_semantic_dropout >= 1.0 or torch.rand(1).item() < self.input_semantic_dropout:
+                current[self.perception_width:] = 0.0
+        self._advance()
+        return current, self._current_frame.clone()
+
+    def get_frame(self) -> torch.Tensor:
+        return self._current_frame.clone()
+
+    def get_mask(self, training: bool = True) -> torch.Tensor:
+        mask = torch.ones(self.frame_width)
+        if not training:
+            mask[self.perception_width:] = 0.0
+        elif self.semantic_weight != 1.0:
+            mask[self.perception_width:] = self.semantic_weight
+        return mask
+
+    def reset(self, seed: int | None = None) -> None:
+        if seed is not None:
+            self._rng.manual_seed(seed)
+        self._block_position = 0
+        self._class_order_idx = 0
+        self._current_class = self._class_order[0]
+        self._advance()
+
+
+class CIFAR10Generator:
+    """CIFAR-10 流式生成器。
+
+    接口与 MNISTGenerator 一致。
+    观察帧 = [3072 像素感知区域] + [10 维 one-hot 语义区域] = 3082 维。
+    图像展平为 channel-last: (32,32,3) → 3072。
+    """
+
+    def __init__(
+        self,
+        perception_width: int = 3072,
+        semantic_width: int = 10,
+        block_size: int = 100,
+        train: bool = True,
+        data_root: str = "/tmp/cifar10",
+        seed: int = 42,
+        semantic_weight: float = 1.0,
+        input_semantic_dropout: float = 1.0,
+    ):
+        self.perception_width = perception_width
+        self.semantic_width = semantic_width
+        self.block_size = block_size
+        self.semantic_weight = semantic_weight
+        self.input_semantic_dropout = input_semantic_dropout
+
+        self._load_cifar10(data_root, train)
+        self._organize_by_class()
+
+        self._rng = torch.Generator()
+        if seed is not None:
+            self._rng.manual_seed(seed)
+        self._class_order = list(range(10))
+        self._class_order_idx = 0
+        self._current_class = self._class_order[0]
+        self._block_position = 0
+        self._current_frame: torch.Tensor | None = None
+        self._advance()
+
+    @property
+    def frame_width(self) -> int:
+        return self.perception_width + self.semantic_width
+
+    @property
+    def current_class(self) -> int:
+        return self._current_class
+
+    def _load_cifar10(self, data_root: str, train: bool) -> None:
+        from torchvision import datasets
+        dataset = datasets.CIFAR10(root=data_root, train=train, download=True)
+        self._images = torch.tensor(dataset.data, dtype=torch.float32) / 255.0
+        self._labels = torch.tensor(dataset.targets)
+
+    def _organize_by_class(self) -> None:
+        self._class_indices: dict[int, torch.Tensor] = {}
+        self._class_cursor: dict[int, int] = {}
+        for c in range(10):
+            self._class_indices[c] = (self._labels == c).nonzero(as_tuple=True)[0]
+            self._class_cursor[c] = 0
+
+    def _make_frame(self, image: torch.Tensor, label: int) -> torch.Tensor:
+        pixels = image.reshape(-1)
+        one_hot = torch.zeros(self.semantic_width)
+        one_hot[label] = 1.0
+        return torch.cat([pixels, one_hot])
+
+    def _sample_from_class(self, cls: int) -> tuple[torch.Tensor, int]:
+        indices = self._class_indices[cls]
+        cursor = self._class_cursor[cls]
+        if cursor >= len(indices):
+            perm = torch.randperm(len(indices), generator=self._rng)
+            self._class_indices[cls] = indices[perm]
+            self._class_cursor[cls] = 0
+            cursor = 0
+        idx = self._class_indices[cls][cursor].item()
+        self._class_cursor[cls] = cursor + 1
+        return self._images[idx], int(self._labels[idx].item())
+
+    def _advance(self) -> None:
+        if self._block_position >= self.block_size:
+            self._class_order_idx = (self._class_order_idx + 1) % len(self._class_order)
+            self._current_class = self._class_order[self._class_order_idx]
+            self._block_position = 0
+        image, label = self._sample_from_class(self._current_class)
+        self._current_frame = self._make_frame(image, label)
+        self._block_position += 1
+
+    def step(self) -> tuple[torch.Tensor, torch.Tensor]:
+        """前进一步，返回 (输入帧, 目标帧)。与 MNISTGenerator 接口一致。"""
+        current = self._current_frame.clone()
+        if self.input_semantic_dropout > 0:
+            if self.input_semantic_dropout >= 1.0 or torch.rand(1).item() < self.input_semantic_dropout:
+                current[self.perception_width:] = 0.0
+        self._advance()
+        return current, self._current_frame.clone()
+
+    def get_frame(self) -> torch.Tensor:
+        return self._current_frame.clone()
+
+    def get_mask(self, training: bool = True) -> torch.Tensor:
+        mask = torch.ones(self.frame_width)
+        if not training:
+            mask[self.perception_width:] = 0.0
+        elif self.semantic_weight != 1.0:
+            mask[self.perception_width:] = self.semantic_weight
+        return mask
+
+    def reset(self, seed: int | None = None) -> None:
+        if seed is not None:
+            self._rng.manual_seed(seed)
+        self._class_cursor = {c: 0 for c in range(10)}
+        self._block_position = 0
+        self._class_order_idx = 0
+        self._current_class = self._class_order[0]
+        self._advance()
