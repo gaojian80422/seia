@@ -1,11 +1,11 @@
 # SEIA 项目进度
 
 ## 当前状态
-**Step 28 完成**。AutoTiler 自动视野扩展：MNIST Full 82.2%（复现基线），Grow 81.1%（-1.1%）。CIFAR-10 16×196 tile 从 11.4%→17.7%(Full)/21.9%(Grow)，Grow 反超 Full +4.2%，渐进式课程效应。150 测试通过。
+**Step 29 完成**。CIFAR-10 AutoTiler PI 扫描：PI=8 17.7%、PI=16 15.1%（-2.6%反转）、PI=32 21.5%（+3.8%）。多路径（大PI/Grow/自监督）在 ~21% 收敛，暗示 1D 展平 CIFAR-10 存在结构性天花板。Per-tile 维度比 PI 宽度更关键。150 测试通过。
 
 ## 下一步预告
 
-AutoTiler 验证成功。推荐方向：(1) CIFAR-10 AutoTiler + PI=32 结合测试；(2) 2D-aware AutoTiler（自动计算 2D 网格保留空间局部性）；(3) Grow 模式新 tile warmup 改进。
+CIFAR-10 ~21% 天花板已确认。推荐方向：(1) 2D-aware AutoTiler（自动计算 2D 网格保留空间局部性）；(2) 更长训练预算验证天花板是否因训练不足；(3) Lateral Link 跨 tile 通信。
 
 ## 待解决问题（按优先级）
 
@@ -51,4 +51,5 @@ AutoTiler 验证成功。推荐方向：(1) CIFAR-10 AutoTiler + PI=32 结合测
 - [x] Step 26 完成：序列化+纯自监督 — 最佳 46.0%（WTA），与 patch 差距 -23.7%，确认序列化 MNIST 方向终结（2026-03-14）
 - [x] Step 27 完成：并行验证 — (A) 波形 42.2%（patch），序列化 -19.6%；(B) CIFAR-10 PI=8 失败，PI=32 自监督 21.1%。PI 容量是核心瓶颈（2026-03-14）
 - [x] Step 28 完成：AutoTiler 自动视野扩展 — MNIST Full 82.2%，Grow 81.1%；CIFAR-10 11.4%→21.9%(Grow)，Grow 反超 Full +4.2%。150 测试通过（2026-03-14）
+- [x] Step 29 完成：CIFAR-10 PI 扫描 — PI=8 17.7%，PI=16 15.1%（反转），PI=32 21.5%。~21% 天花板多路径收敛确认（2026-03-14）
 
