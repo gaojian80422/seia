@@ -92,18 +92,29 @@ def build_target(
     chunk: torch.Tensor,
     semantic: torch.Tensor,
     is_last: bool,
+    semantic_mode: str = "last_only",
 ) -> torch.Tensor:
-    """构造 target 帧。非末帧语义为零，末帧语义为真值。"""
-    sem = semantic if is_last else torch.zeros(SEMANTIC_WIDTH)
+    """构造 target 帧。
+
+    semantic_mode:
+      "last_only" — 仅末帧含语义（Step 22 原始设计）
+      "every_chunk" — 每帧都含语义（信号密度对齐 patch 方案）
+    """
+    if semantic_mode == "every_chunk":
+        sem = semantic
+    else:
+        sem = semantic if is_last else torch.zeros(SEMANTIC_WIDTH)
     pi_zone = torch.zeros(PI_WIDTH)
     return torch.cat([chunk, sem, pi_zone])
 
 
-def build_mask(is_last: bool) -> torch.Tensor:
-    """构造 loss mask。数据区=1, PI区=0, 语义区按 is_last 决定。"""
+def build_mask(is_last: bool, semantic_mode: str = "last_only") -> torch.Tensor:
+    """构造 loss mask。数据区=1, PI区=0, 语义区按模式决定。"""
     mask = torch.ones(FRAME_WIDTH)
     mask[CHUNK_WIDTH + SEMANTIC_WIDTH :] = 0.0  # PI 区不计 loss
-    if is_last:
+    if semantic_mode == "every_chunk":
+        mask[CHUNK_WIDTH : CHUNK_WIDTH + SEMANTIC_WIDTH] = SEMANTIC_WEIGHT
+    elif is_last:
         mask[CHUNK_WIDTH : CHUNK_WIDTH + SEMANTIC_WIDTH] = SEMANTIC_WEIGHT
     else:
         mask[CHUNK_WIDTH : CHUNK_WIDTH + SEMANTIC_WIDTH] = 0.0
@@ -137,19 +148,21 @@ def train_single_cell(
     seed_steps: int,
     train_steps: int,
     label: str,
+    semantic_mode: str = "last_only",
 ) -> tuple[Cell, dict]:
     """训练单个 Cell（无 WTA）。"""
     print(f"\n  训练: {label}")
     print(f"    chunk_width={CHUNK_WIDTH}, stride={serializer.stride} "
-          f"({serializer.stride_pct*100:.0f}%), PI={'有' if use_pi else '无'}")
+          f"({serializer.stride_pct*100:.0f}%), PI={'有' if use_pi else '无'}, "
+          f"语义={semantic_mode}")
 
     torch.manual_seed(42)
     config = create_config()
     cell = Cell(config)
     move_cell(cell, DEVICE)
 
-    mask_nolast = build_mask(False).to(DEVICE)
-    mask_last = build_mask(True).to(DEVICE)
+    mask_nolast = build_mask(False, semantic_mode).to(DEVICE)
+    mask_last = build_mask(True, semantic_mode).to(DEVICE)
 
     total_steps = seed_steps + train_steps
     gen = MNISTGenerator(
@@ -180,7 +193,9 @@ def train_single_cell(
                 torch.zeros(SEMANTIC_WIDTH, device=DEVICE),
                 pi_prev,
             )
-            tgt_frame = build_target(tgt_chunks[t], tgt_sem_dev, is_last).to(DEVICE)
+            tgt_frame = build_target(
+                tgt_chunks[t], tgt_sem_dev, is_last, semantic_mode
+            ).to(DEVICE)
             mask = mask_last if is_last else mask_nolast
 
             pred = cell.predict(inp_frame)
@@ -191,7 +206,6 @@ def train_single_cell(
 
             if use_pi:
                 pi_prev = z.detach()
-            # else: pi_prev stays zeros
 
         # 生长检测（只在训练阶段）
         if step >= seed_steps:
@@ -225,9 +239,15 @@ def evaluate(
     serializer: Serializer,
     use_pi: bool,
     label: str,
+    semantic_mode: str = "last_only",
 ) -> dict:
-    """评估序列化分类准确率。多 Cell 时用 WTA 选 winner。"""
-    print(f"\n  评估: {label} ({EVAL_SAMPLES_PER_CLASS} 样本/类)")
+    """评估序列化分类准确率。多 Cell 时用 WTA 选 winner。
+
+    every_chunk 模式：取所有 chunk 语义预测的平均值。
+    last_only 模式：仅取末帧语义预测。
+    """
+    print(f"\n  评估: {label} ({EVAL_SAMPLES_PER_CLASS} 样本/类, "
+          f"语义={semantic_mode})")
 
     gen_eval = MNISTGenerator(
         block_size=1, train=False, seed=7777,
@@ -254,10 +274,9 @@ def evaluate(
                 n_chunks = len(chunks)
 
                 if len(cells) == 1:
-                    # 单 Cell
                     cell = cells[0]
                     pi_prev = torch.zeros(PI_WIDTH, device=DEVICE)
-                    last_pred = None
+                    sem_preds: list[torch.Tensor] = []
                     for t in range(n_chunks):
                         frame = build_frame(
                             chunks[t],
@@ -265,20 +284,22 @@ def evaluate(
                             pi_prev,
                         )
                         pred = cell.predict(frame)
+                        sem_preds.append(
+                            pred[CHUNK_WIDTH : CHUNK_WIDTH + SEMANTIC_WIDTH]
+                        )
                         if use_pi:
                             pi_prev = cell.encode(frame).detach()
-                        last_pred = pred
-                    semantic_pred = last_pred[
-                        CHUNK_WIDTH : CHUNK_WIDTH + SEMANTIC_WIDTH
-                    ]
+                    if semantic_mode == "every_chunk":
+                        semantic_pred = torch.stack(sem_preds).mean(dim=0)
+                    else:
+                        semantic_pred = sem_preds[-1]
                 else:
-                    # WTA: 每个 Cell 独立跑完整序列，选总误差最低者
                     best_semantic = None
                     best_total_err = float("inf")
                     for cell in cells:
                         pi_prev = torch.zeros(PI_WIDTH, device=DEVICE)
                         total_err = 0.0
-                        last_pred = None
+                        cell_sem_preds: list[torch.Tensor] = []
                         for t in range(n_chunks):
                             frame = build_frame(
                                 chunks[t],
@@ -290,14 +311,19 @@ def evaluate(
                                 (pred[:CHUNK_WIDTH] - chunks[t]) ** 2
                             ).mean().item()
                             total_err += err
+                            cell_sem_preds.append(
+                                pred[CHUNK_WIDTH : CHUNK_WIDTH + SEMANTIC_WIDTH]
+                            )
                             if use_pi:
                                 pi_prev = cell.encode(frame).detach()
-                            last_pred = pred
                         if total_err < best_total_err:
                             best_total_err = total_err
-                            best_semantic = last_pred[
-                                CHUNK_WIDTH : CHUNK_WIDTH + SEMANTIC_WIDTH
-                            ]
+                            if semantic_mode == "every_chunk":
+                                best_semantic = torch.stack(
+                                    cell_sem_preds
+                                ).mean(dim=0)
+                            else:
+                                best_semantic = cell_sem_preds[-1]
                     semantic_pred = best_semantic
 
                 predicted = semantic_pred.argmax().item()
@@ -329,18 +355,20 @@ def train_wta(
     serializer: Serializer,
     seed_steps: int,
     wta_steps: int,
+    semantic_mode: str = "last_only",
 ) -> list[Cell]:
     """WTA 训练：多 Cell 竞争，winner 独占学习。"""
     print(f"\n  WTA 训练: {MAX_WTA_NODES} 节点, "
-          f"stride={serializer.stride} ({serializer.stride_pct*100:.0f}%)")
+          f"stride={serializer.stride} ({serializer.stride_pct*100:.0f}%), "
+          f"语义={semantic_mode}")
 
     torch.manual_seed(42)
     config = create_config()
     cells: list[Cell] = [Cell(config)]
     move_cell(cells[0], DEVICE)
 
-    mask_nolast = build_mask(False).to(DEVICE)
-    mask_last = build_mask(True).to(DEVICE)
+    mask_nolast = build_mask(False, semantic_mode).to(DEVICE)
+    mask_last = build_mask(True, semantic_mode).to(DEVICE)
 
     # === Seed 阶段 ===
     print(f"\n    Seed 阶段 ({seed_steps} steps)...")
@@ -365,7 +393,9 @@ def train_wta(
                 torch.zeros(SEMANTIC_WIDTH, device=DEVICE),
                 pi_prev,
             )
-            tgt_frame = build_target(tgt_chunks[t], tgt_sem_dev, is_last).to(DEVICE)
+            tgt_frame = build_target(
+                tgt_chunks[t], tgt_sem_dev, is_last, semantic_mode
+            ).to(DEVICE)
             mask = mask_last if is_last else mask_nolast
 
             pred = cells[0].predict(inp_frame)
@@ -436,7 +466,7 @@ def train_wta(
                     pi_prev,
                 )
                 tgt_frame = build_target(
-                    tgt_chunks[t], tgt_sem_dev, is_last
+                    tgt_chunks[t], tgt_sem_dev, is_last, semantic_mode
                 ).to(DEVICE)
                 mask = mask_last if is_last else mask_nolast
 
