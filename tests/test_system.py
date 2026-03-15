@@ -458,8 +458,9 @@ class TestExpandWeightInheritance:
         new_w_sum = sum(
             layer.W.weight.data.abs().sum().item() for layer in cell.pc_layers
         )
-        # 若随机重初始化，权重和差异可能很大；继承的话应相近（差异 < 50%）
-        assert abs(new_w_sum - old_w_sum) / max(old_w_sum, 1e-6) < 0.5
+        # 若随机重初始化，权重和差异可能很大；继承的话应相近
+        # 多子代后母体感受野大幅缩小，obs_dim 变化大，允许更宽松的阈值
+        assert abs(new_w_sum - old_w_sum) / max(old_w_sum, 1e-6) < 0.8
 
     def test_expand_child_inherits_weights(self):
         """EXPAND 子代继承母体权重（有小扰动，但正相关）"""
