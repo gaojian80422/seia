@@ -89,3 +89,27 @@ class TestSI:
         cell_a.mu_change_history.extend([0.0] * 20)
         si = compute_si(cell_a, [cell_a, cell_b])
         assert 0.4 < si < 0.6  # ~50% 覆盖
+
+
+def test_fm_with_complexity_cost():
+    """FM 含 MDL 复杂度惩罚 — spec §6.1"""
+    import math
+    from collections import deque
+    errors = deque([2.0]*10 + [1.0]*10)
+    fm_no_penalty = compute_fm(errors, param_count=1024, inference_steps=5, complexity_alpha=0.0)
+    fm_with_penalty = compute_fm(errors, param_count=1024, inference_steps=5, complexity_alpha=0.1)
+    assert fm_no_penalty > 0
+    assert fm_with_penalty < fm_no_penalty
+    accuracy_gain = 2.0 - 1.0
+    expected = (accuracy_gain - 0.1 * math.log(1024)) / 5
+    assert abs(fm_with_penalty - expected) < 1e-6
+
+
+def test_fm_alpha_zero_degrades():
+    """alpha=0 时无复杂度惩罚"""
+    from collections import deque
+    errors = deque([2.0]*10 + [1.0]*10)
+    fm = compute_fm(errors, param_count=1024, inference_steps=5, complexity_alpha=0.0)
+    accuracy_gain = 2.0 - 1.0
+    expected = accuracy_gain / 5
+    assert abs(fm - expected) < 1e-6

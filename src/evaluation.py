@@ -1,4 +1,5 @@
 """FM + SI + AP 三维评价 — spec §6"""
+import math
 from collections import deque
 
 
@@ -18,20 +19,22 @@ def compute_energy(param_count: int, inference_steps: int) -> int:
 
 
 def compute_fm(error_history: deque, param_count: int,
-               inference_steps: int) -> float:
+               inference_steps: int,
+               complexity_alpha: float = 0.0) -> float:
     """计算 FM（功能贡献度）— spec §6.1
 
-    FM = ΔPredictionQuality / Energy
+    FM = (accuracy_gain - alpha * log(param_count)) / inference_steps
 
     其中：
-    - ΔPredictionQuality = mean(前半误差) - mean(后半误差)
-    - 正值表示误差在下降
-    - Energy = param_count × inference_steps
+    - accuracy_gain = mean(前半误差) - mean(后半误差)，正值表示误差在下降
+    - complexity_alpha：MDL 复杂度惩罚系数，来自 genome.developmental.complexity_alpha
+    - alpha=0.0 时退化为无惩罚：accuracy_gain / inference_steps
 
     Args:
         error_history: 预测误差历史（deque 格式）
         param_count: 参数总数
         inference_steps: 推理迭代步数
+        complexity_alpha: MDL 复杂度惩罚系数（默认 0.0，即无惩罚）
 
     Returns:
         FM 值（标量）
@@ -43,13 +46,18 @@ def compute_fm(error_history: deque, param_count: int,
     mid = len(history) // 2
     first_half = sum(history[:mid]) / mid
     second_half = sum(history[mid:]) / (len(history) - mid)
-    delta = first_half - second_half  # 正值表示误差在下降
+    # 精度增益：前半均值 - 后半均值，正值表示误差在下降
+    accuracy_gain = first_half - second_half
 
-    energy = compute_energy(param_count, inference_steps)
-    if energy == 0:
+    if inference_steps == 0:
         return 0.0
 
-    return delta / energy
+    # MDL 复杂度惩罚：alpha * log(param_count)
+    # alpha=0 时退化为无惩罚
+    complexity_cost = complexity_alpha * math.log(param_count) if param_count > 0 else 0.0
+    raw_fm = (accuracy_gain - complexity_cost) / inference_steps
+
+    return raw_fm
 
 
 def compute_ap(error_history: deque, window: int = 20) -> float:

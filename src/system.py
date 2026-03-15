@@ -209,52 +209,99 @@ class System:
             if cell._plateau_steps < cell.genome.developmental.freeze_patience:
                 continue
 
-            # FM 检查
+            # FM 检查（冻结阶段不含复杂度惩罚，仅判断误差趋势）
+            # MDL 复杂度惩罚只用于回收决策（性价比），冻结只需确认误差不在恶化
             param_count = sum(
                 p.numel() for layer in cell.pc_layers
                 for p in (layer.W.parameters() if hasattr(layer.W, 'parameters') else [])
             )
-            fm = compute_fm(cell.error_history, param_count, cell.genome.inference_steps)
-            if fm > 0:  # 严格正 FM：确认 Cell 确实在学习而非停滞
+            fm = compute_fm(cell.error_history, param_count, cell.genome.inference_steps,
+                            complexity_alpha=0.0)
+            if fm >= 0:  # FM>=0：误差未显著退化（accuracy_gain >= 0），可安全冻结
                 cell.freeze()
                 print(f"  [step={self.step_count}] FREEZE (FM={fm:.6f}, plateau={cell._plateau_steps})")
 
     def _recycle_decisions(self):
-        """三维评价淘汰 — spec §6.4"""
+        """三阶段回收 — spec §6.4
+        ACTIVE/FROZEN → MARKED → BUFFERED → RECYCLED
+        """
         if len(self.cells) <= 1:
             return  # 保留至少 1 个 cell
 
-        to_remove = []
-        for cell in self.cells:
-            if cell.state != CellState.ACTIVE:
+        cells_to_remove = []
+        for cell in list(self.cells):  # 遍历副本，避免在迭代中修改列表
+            dev = cell.genome.developmental
+
+            def _cell_fm(c=cell) -> float:
+                """计算 Cell 的 FM（含复杂度惩罚）"""
+                pc = sum(
+                    p.numel() for layer in c.pc_layers
+                    for p in (layer.W.parameters()
+                              if hasattr(layer.W, 'parameters') else [])
+                )
+                return compute_fm(c.error_history, pc, c.genome.inference_steps,
+                                  complexity_alpha=dev.complexity_alpha)
+
+            # ── BUFFERED → RECYCLED ──────────────────────────────────────────
+            # 缓冲期结束，加入待删列表
+            if cell.state == CellState.BUFFERED:
+                cells_to_remove.append(cell)
                 continue
-            # 计算 FM
-            param_count = sum(
-                p.numel() for layer in cell.pc_layers
-                for p in (layer.W.parameters() if hasattr(layer.W, 'parameters') else [])
-            )
-            fm = compute_fm(cell.error_history, param_count, cell.genome.inference_steps)
 
-            if fm > 0 or fm == 0.0:
-                cell._negative_fm_steps = 0
+            # ── MARKED → ACTIVE（恢复）或 → BUFFERED（确认淘汰）────────────
+            if cell.state == CellState.MARKED:
+                fm = _cell_fm()
+                if fm > dev.recycle_fm_threshold:
+                    # FM 恢复正值，取消标记
+                    cell.state = CellState.ACTIVE
+                    cell._negative_fm_steps = 0
+                elif cell._negative_fm_steps >= (self.config.recycle_patience
+                                                  + dev.recycle_buffer_steps):
+                    # 超过缓冲等待期，进入 BUFFERED
+                    cell.state = CellState.BUFFERED
+                else:
+                    # 仍在等待中，步数递增
+                    cell._negative_fm_steps += 1
                 continue
 
-            # FM < 0
-            cell._negative_fm_steps += 1
+            # ── FROZEN → MARKED（环境漂移检测）──────────────────────────────
+            if cell.state == CellState.FROZEN:
+                if (cell.frozen_error_baseline is not None
+                        and len(cell.error_history) >= 20):
+                    recent_error = sum(list(cell.error_history)[-20:]) / 20
+                    if recent_error > cell.frozen_error_baseline * 1.5:
+                        # 最近误差超过基线 50%，累积漂移警报
+                        cell._drift_alarm_steps += 1
+                        if cell._drift_alarm_steps >= dev.freeze_patience:
+                            # 持续漂移超过 freeze_patience 步，标记为回收候选
+                            cell.state = CellState.MARKED
+                            cell._negative_fm_steps = 0
+                    else:
+                        # 误差恢复稳定，重置漂移计数
+                        cell._drift_alarm_steps = 0
+                continue
 
-            # SI/AP 保护检查
-            si = compute_si(cell, self.cells)
-            ap = compute_ap(cell.error_history)
+            # ── ACTIVE → MARKED（FM 持续为负）───────────────────────────────
+            if cell.state == CellState.ACTIVE:
+                fm = _cell_fm()
+                if fm < dev.recycle_fm_threshold:
+                    cell._negative_fm_steps += 1
+                    if cell._negative_fm_steps >= self.config.recycle_patience:
+                        # SI/AP 保护：覆盖度高或仍有适应潜力则保留
+                        si = compute_si(cell, self.cells)
+                        ap = compute_ap(cell.error_history)
+                        if (si <= self.config.si_threshold
+                                and ap <= self.config.ap_threshold):
+                            cell.state = CellState.MARKED
+                            cell._negative_fm_steps = 0  # 重新开始计数
+                else:
+                    # FM 非负，重置负步数计数
+                    cell._negative_fm_steps = 0
 
-            if si > self.config.si_threshold:
-                continue  # KEEP_REDUNDANCY
-            if ap > self.config.ap_threshold:
-                continue  # KEEP_POTENTIAL
-            if cell._negative_fm_steps >= self.config.recycle_patience:
-                to_remove.append(cell)
-
-        for cell in to_remove:
-            self._recycle(cell)
+        # 执行删除（始终保留至少 1 个 cell）
+        for cell in cells_to_remove:
+            if len(self.cells) > 1:
+                self._recycle(cell)
 
     def _recycle(self, cell: Cell):
         """回收 Cell — spec §6.4"""
