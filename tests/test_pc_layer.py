@@ -234,3 +234,53 @@ class TestPCLayerAdversarialInferenceGrad:
         layer.compute_epsilon(mu_below)
         grad = layer.inference_grad()
         assert grad.shape == (8,)
+
+
+class TestPCLayerGain:
+    """稳态可塑性 gain 机制测试 — spec §4.5"""
+
+    def test_gain_initialization(self):
+        """gain 初始值为 1.0"""
+        layer = PCLayer(nn.Linear(8, 16), nn.Tanh(), 8, 16, "linear")
+        assert layer.gain == 1.0
+
+    def test_gain_update_high_activity(self):
+        """活动度过高时 gain 应下调"""
+        layer = PCLayer(nn.Linear(8, 16), nn.Tanh(), 8, 16, "linear")
+        layer.mu = torch.ones(8) * 0.9
+        layer.update_gain(tau=50.0, target=0.3)
+        assert layer.gain < 1.0
+
+    def test_gain_update_low_activity(self):
+        """活动度过低时 gain 应上调"""
+        layer = PCLayer(nn.Linear(8, 16), nn.Tanh(), 8, 16, "linear")
+        layer.mu = torch.ones(8) * 0.01
+        layer.update_gain(tau=50.0, target=0.3)
+        assert layer.gain > 1.0
+
+    def test_gain_clamped(self):
+        """gain 下界为 0.01，不能无限缩小"""
+        layer = PCLayer(nn.Linear(8, 16), nn.Tanh(), 8, 16, "linear")
+        layer.gain = 0.02
+        layer.mu = torch.ones(8) * 0.9
+        for _ in range(1000):
+            layer.update_gain(tau=1.0, target=0.3)
+        assert layer.gain >= 0.01
+
+    def test_gain_affects_prediction(self):
+        """gain 改变时 predict() 输出应不同"""
+        layer = PCLayer(nn.Linear(8, 16), nn.Tanh(), 8, 16, "linear")
+        layer.mu = torch.randn(8)
+        pred1 = layer.predict().clone()
+        layer.gain = 0.5
+        pred2 = layer.predict()
+        assert not torch.allclose(pred1, pred2)
+
+    def test_gain_one_no_effect(self):
+        """gain=1.0 时输出形状正确且不为 None"""
+        layer = PCLayer(nn.Linear(8, 16), nn.Tanh(), 8, 16, "linear")
+        layer.mu = torch.randn(8)
+        layer.gain = 1.0
+        pred = layer.predict()
+        assert pred is not None
+        assert pred.shape == (16,)

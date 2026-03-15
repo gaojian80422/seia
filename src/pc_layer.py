@@ -29,13 +29,28 @@ class PCLayer:
         self.mu = torch.zeros(in_features, device=self.device)
         self.epsilon = torch.zeros(out_features, device=self.device)
         self._mu_below: torch.Tensor | None = None
+        # 稳态可塑性缩放因子 — spec §4.5
+        self.gain: float = 1.0
 
     def predict(self) -> torch.Tensor:
-        """生成预测: activation(W(μ))"""
+        """生成预测: activation(gain * W(μ)) — gain 在激活函数前应用，避免 tanh 饱和"""
         out = self.W(self.mu)
+        # 应用 gain 缩放（在激活函数之前，缩小输入范围避免 tanh 饱和）
+        if self.gain != 1.0:
+            out = out * self.gain
         if self.activation_fn is not None:
             out = self.activation_fn(out)
         return out
+
+    def update_gain(self, tau: float, target: float):
+        """稳态可塑性 — spec §4.5
+        慢时间尺度调节 gain，使激活水平趋向 target
+        """
+        activity = self.mu.abs().mean().item()
+        factor = 1 + (target - activity) / tau
+        # 单步变化限制在 ±10% 以内，保证稳定性
+        factor = max(0.9, min(1.1, factor))
+        self.gain = max(0.01, min(10.0, self.gain * factor))
 
     def compute_epsilon(self, mu_below: torch.Tensor):
         """计算局部误差 ε = mu_below - predict()"""
@@ -46,10 +61,12 @@ class PCLayer:
         """推理梯度: Wᵀε - ε_above — spec §4.3
 
         前置条件: 必须先调用 compute_epsilon()
-        无激活 + 非对抗 + 已注册算子 → 解析梯度（spec §4.2a）
-        其他 → autograd fallback（spec §4.2b）
+        无激活 + gain=1 + 非对抗 + 已注册算子 → 解析梯度（spec §4.2a）
+        其他 → autograd fallback（spec §4.2b，含 gain 缩放）
         """
+        # gain != 1.0 时不走解析路径，统一用 autograd 保证梯度与 predict() 一致
         use_analytic = (self.activation_fn is None
+                        and self.gain == 1.0
                         and not getattr(self.W, 'is_adversarial', False)
                         and self.operator_name in OPERATOR_REGISTRY)
         if use_analytic:
@@ -58,6 +75,9 @@ class PCLayer:
         else:
             mu_req = self.mu.detach().requires_grad_(True)
             pred = self.W(mu_req)
+            # 应用 gain（与 predict() 保持一致，在激活函数之前缩放）
+            if self.gain != 1.0:
+                pred = pred * self.gain
             if self.activation_fn is not None:
                 pred = self.activation_fn(pred)
             L = 0.5 * ((self._mu_below - pred) ** 2).sum()

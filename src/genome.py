@@ -40,8 +40,8 @@ class DevelopmentalGene:
     # 回收规则
     recycle_fm_threshold: float = 0.0
     recycle_buffer_steps: int = 30
-    # 稳态可塑性
-    homeo_tau: float = 50.0
+    # 稳态可塑性（慢时间尺度，避免 gain 在短期内剧变）
+    homeo_tau: float = 500.0
     homeo_target: float = 0.3
     # 侧向抑制
     lateral_inhibition_strength: float = 0.5

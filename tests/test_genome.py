@@ -229,7 +229,7 @@ def test_developmental_gene_defaults():
     assert dg.struct_mutation_rate == 0.1
     assert dg.freeze_patience == 50
     assert dg.freeze_error_ratio == 0.1
-    assert dg.homeo_tau == 50.0
+    assert dg.homeo_tau == 500.0
     assert dg.homeo_target == 0.3
     assert dg.lateral_inhibition_strength == 0.5
     assert dg.complexity_alpha == 0.01

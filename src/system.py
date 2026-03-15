@@ -73,6 +73,11 @@ class System:
         for link, cell_a, cell_b in self.link_endpoints:
             link.learn(cell_a.mu, cell_b.mu, lr=cell_a.genome.lr)
 
+        # Phase 3.5: 稳态可塑性 — 调节 gain 避免 tanh 饱和
+        for cell in self.cells:
+            if cell.state == CellState.ACTIVE:
+                cell.update_homeostasis()
+
         # Phase 4: 元学习（预留）
 
         # Phase 5: 结构决策
