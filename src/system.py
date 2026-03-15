@@ -436,11 +436,14 @@ class System:
         )
 
         # 1. 保存母体旧权重（rebuild 之前）
+        # 注意：非 Linear 算子（如 Conv1dWrapper）无 .weight 属性，跳过复制
         old_weights = []
         old_biases = []
         for layer in cell.pc_layers:
-            old_weights.append(layer.W.weight.data.clone())
-            # bias 可能不存在（以防万一）
+            if hasattr(layer.W, 'weight') and layer.W.weight is not None:
+                old_weights.append(layer.W.weight.data.clone())
+            else:
+                old_weights.append(None)
             if hasattr(layer.W, 'bias') and layer.W.bias is not None:
                 old_biases.append(layer.W.bias.data.clone())
             else:
@@ -450,9 +453,12 @@ class System:
         cell.receptor = new_mother_receptor
         cell.pc_layers = cell._rebuild_pc_layers()
 
-        # 3. 恢复母体权重：按重叠区域复制
+        # 3. 恢复母体权重：按重叠区域复制（仅 Linear 层有 .weight）
         for i, layer in enumerate(cell.pc_layers):
             old_w = old_weights[i]
+            # 非 Linear 算子（无 .weight）跳过权重恢复
+            if old_w is None or not (hasattr(layer.W, 'weight') and layer.W.weight is not None):
+                continue
             new_w = layer.W.weight.data
             out_overlap = min(new_w.shape[0], old_w.shape[0])
             in_overlap = min(new_w.shape[1], old_w.shape[1])
@@ -485,8 +491,13 @@ class System:
             )
 
             # 5. 子代继承母体权重 + 小扰动（仅数值变异时；结构变异时网络层数/尺寸可能不同）
+            # 非 Linear 算子（如 Conv1dWrapper）无 .weight 属性，跳过权重继承
             if not structure_changed:
                 for m_layer, c_layer in zip(cell.pc_layers, child.pc_layers):
+                    # 检查双方都有可复制的 weight
+                    if not (hasattr(m_layer.W, 'weight') and m_layer.W.weight is not None
+                            and hasattr(c_layer.W, 'weight') and c_layer.W.weight is not None):
+                        continue
                     m_w = m_layer.W.weight.data
                     c_w = c_layer.W.weight.data
                     out_overlap = min(c_w.shape[0], m_w.shape[0])
