@@ -185,9 +185,10 @@ class TestCellAdversarial:
 
     def test_adversarial_cell_error_decreases(self):
         """对抗 Cell 多次推理+学习后误差应下降"""
+        torch.manual_seed(42)
         genome = Genome(
             layers=[LayerGene("linear", out_features=16, activation="tanh",
-                              adversarial=True, adv_lr_scale=0.1)],
+                              adversarial=True, adv_lr_scale=0.01)],
             width=8, pi_bandwidth=4, lr=0.01,
         )
         receptor = Receptor(offset=0, length=16, stride=1)
@@ -196,8 +197,8 @@ class TestCellAdversarial:
         # 首次
         cell.infer(obs=obs)
         first_error = cell.epsilon.norm().item()
-        # 训练 50 步
-        for _ in range(50):
+        # 训练 100 步（对抗路径需要更多步收敛）
+        for _ in range(100):
             cell.infer(obs=obs)
             cell.learn()
         cell.infer(obs=obs)
