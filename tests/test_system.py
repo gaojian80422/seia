@@ -502,3 +502,81 @@ class TestExpandWeightInheritance:
                     has_diff = True
                     break
         assert has_diff, "子代权重应与母体不完全相同（扰动）"
+
+
+class TestExpandStructuralMutation:
+    """EXPAND 升级：结构变异激活 + 过度生产 + 定向生长 — spec §5.6"""
+
+    def test_expand_calls_mutate_structure(self):
+        """struct_mutation_rate=1.0 时必触发结构变异，_expand 不崩溃"""
+        import random
+        random.seed(42)
+        # obs_dim=64 确保 receptor 足够大，可以分裂
+        system = System(obs_dim=64)
+        cell = system.cells[0]
+        cell.genome.developmental.struct_mutation_rate = 1.0
+        child = system._expand(cell)
+        # struct_mutation_rate=1.0 时也能正常返回子代（不崩溃）
+        assert child is not None
+
+    def test_expand_multiple_children(self):
+        """expand_aggression=1.0 时产生多个子代"""
+        system = System(obs_dim=64)
+        cell = system.cells[0]
+        # expand_aggression=1.0 → n_children = round(1.0*3)=3
+        cell.genome.developmental.expand_aggression = 1.0
+        # 确保 max_cells 足够容纳多子代
+        system.config.max_cells = 20
+        initial_count = len(system.cells)
+        system._expand(cell)
+        # 应生产多于 1 个子代
+        assert len(system.cells) > initial_count + 1, (
+            f"期望多个子代，实际 cells={len(system.cells)}，初始={initial_count}"
+        )
+
+    def test_expand_respects_max_cells(self):
+        """_expand 不超过 max_cells 限制"""
+        system = System(obs_dim=64)
+        cell = system.cells[0]
+        cell.genome.developmental.expand_aggression = 1.0
+        # 设 max_cells=2：只能再容纳 1 个子代
+        system.config.max_cells = 2
+        system._expand(cell)
+        assert len(system.cells) <= system.config.max_cells
+
+    def test_expand_children_appended_to_cells(self):
+        """_expand 产生的所有子代都被追加到 system.cells"""
+        system = System(obs_dim=64)
+        cell = system.cells[0]
+        cell.genome.developmental.expand_aggression = 1.0
+        system.config.max_cells = 10
+        initial_count = len(system.cells)
+        first_child = system._expand(cell)
+        assert first_child is not None
+        # 第一个子代必须在 cells 列表中
+        assert first_child in system.cells
+        # cells 总数增加
+        assert len(system.cells) > initial_count
+
+    def test_expand_no_struct_mutation_inherits_weights(self):
+        """struct_mutation_rate=0 时子代继承母体权重"""
+        system = System(obs_dim=64)
+        cell = system.cells[0]
+        obs = ObservationFrame(torch.randn(64), 0)
+        for _ in range(10):
+            system.step(obs)
+        cell.genome.developmental.struct_mutation_rate = 0.0
+        cell.genome.developmental.expand_aggression = 0.1  # 只产生 1 个子代
+        initial_count = len(system.cells)
+        child = system._expand(cell)
+        assert child is not None
+        # 子代与母体权重有关联（正相关）
+        for m_layer, c_layer in zip(cell.pc_layers, child.pc_layers):
+            m_flat = m_layer.W.weight.data.flatten()
+            c_flat = c_layer.W.weight.data.flatten()
+            min_len = min(len(m_flat), len(c_flat))
+            if min_len > 1:
+                corr = torch.corrcoef(
+                    torch.stack([m_flat[:min_len], c_flat[:min_len]])
+                )[0, 1]
+                assert corr > 0.3, f"子代与母体权重相关性不足: corr={corr:.4f}"

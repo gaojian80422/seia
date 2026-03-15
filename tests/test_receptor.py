@@ -1,7 +1,7 @@
 """测试 Receptor 和 ObservationFrame — spec §8"""
 import torch
 import pytest
-from src.receptor import Receptor, ObservationFrame
+from src.receptor import Receptor, ObservationFrame, allocate_receptors
 
 
 class TestObservationFrame:
@@ -64,3 +64,65 @@ class TestReceptor:
         assert mother.length == 3
         assert child.length == 4
         assert mother.length + child.length == 7
+
+
+class TestAllocateReceptors:
+    """测试 allocate_receptors 定向感受野分配 — spec §5.6"""
+
+    def test_allocate_receptors_single_child(self):
+        """单子代：母体和子代都有有效 length"""
+        mother = Receptor(0, 32, 1)
+        error_profile = [1.0] * 32
+        new_mother, children = allocate_receptors(mother, error_profile, n_children=1)
+        assert len(children) == 1
+        assert new_mother.length > 0
+        assert children[0].length > 0
+
+    def test_allocate_receptors_multiple(self):
+        """多子代：每个子代都有有效 length"""
+        mother = Receptor(0, 64, 1)
+        error_profile = [1.0] * 64
+        new_mother, children = allocate_receptors(mother, error_profile, n_children=3)
+        assert len(children) == 3
+        for c in children:
+            assert c.length > 0
+
+    def test_allocate_receptors_overlap(self):
+        """相邻子代感受野有重叠"""
+        mother = Receptor(0, 64, 1)
+        error_profile = [1.0] * 64
+        new_mother, children = allocate_receptors(mother, error_profile, n_children=3)
+        # 相邻子代有重叠：前一个 offset + length > 后一个 offset
+        for i in range(len(children) - 1):
+            c1_end = children[i].offset + children[i].length
+            c2_start = children[i + 1].offset
+            assert c1_end > c2_start, (
+                f"子代 {i} (end={c1_end}) 与子代 {i+1} (start={c2_start}) 无重叠"
+            )
+
+    def test_allocate_receptors_zero_children(self):
+        """0 子代：返回原母体和空列表"""
+        mother = Receptor(5, 20, 2)
+        error_profile = [1.0] * 20
+        new_mother, children = allocate_receptors(mother, error_profile, n_children=0)
+        assert children == []
+        assert new_mother.offset == mother.offset
+        assert new_mother.length == mother.length
+
+    def test_allocate_receptors_no_zero_length(self):
+        """所有产生的感受器 length 均大于 0"""
+        mother = Receptor(0, 16, 1)
+        error_profile = [float(i + 1) for i in range(16)]
+        new_mother, children = allocate_receptors(mother, error_profile, n_children=3)
+        assert new_mother.length > 0
+        for c in children:
+            assert c.length > 0, f"子代感受器 length=0，offset={c.offset}"
+
+    def test_allocate_receptors_stride_preserved(self):
+        """子代感受器继承母体的 stride"""
+        mother = Receptor(0, 32, 2)
+        error_profile = [1.0] * 32
+        new_mother, children = allocate_receptors(mother, error_profile, n_children=2)
+        assert new_mother.stride == 2
+        for c in children:
+            assert c.stride == 2
