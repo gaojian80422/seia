@@ -44,8 +44,10 @@ class Cell:
 
         # 自监控
         self.error_history: deque[float] = deque(maxlen=200)
+        self.mu_change_history: deque[float] = deque(maxlen=200)
         self.fm_balance: float = 0.0
         self.state = CellState.ACTIVE
+        self._negative_fm_steps: int = 0
 
         # EXPAND 自适应 warmup — spec §5.1
         self._warmup_variances: list[float] = []

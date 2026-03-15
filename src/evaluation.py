@@ -50,3 +50,76 @@ def compute_fm(error_history: deque, param_count: int,
         return 0.0
 
     return delta / energy
+
+
+def compute_ap(error_history: deque, window: int = 20) -> float:
+    """计算 AP（适应潜力）— spec §6.2
+
+    AP = -slope(recent_errors)
+    正值 = 误差在下降 = 高适应潜力
+
+    Args:
+        error_history: 预测误差历史
+        window: 回归窗口大小
+
+    Returns:
+        AP 值
+    """
+    history = list(error_history)[-window:]
+    n = len(history)
+    if n < 2:
+        return 0.0
+    # 线性回归斜率: slope = (n*Σxy - Σx*Σy) / (n*Σx² - (Σx)²)
+    sum_x = n * (n - 1) / 2
+    sum_x2 = n * (n - 1) * (2 * n - 1) / 6
+    sum_y = sum(history)
+    sum_xy = sum(i * y for i, y in enumerate(history))
+    denom = n * sum_x2 - sum_x * sum_x
+    if denom == 0:
+        return 0.0
+    slope = (n * sum_xy - sum_x * sum_y) / denom
+    return -slope
+
+
+def compute_si(cell, all_cells: list) -> float:
+    """计算 SI（结构健全度）— spec §6.2
+
+    SI = coverage × stability
+
+    coverage: 该 Cell 感受野被其他 peer 覆盖的比例
+    stability: 1 / (1 + mean(mu_change_history[-20:]))
+
+    Args:
+        cell: 目标 Cell
+        all_cells: 系统中所有 Cell 列表
+
+    Returns:
+        SI 值 ∈ [0, 1]
+    """
+    if cell.receptor is None:
+        return 0.0
+    my_start = cell.receptor.offset
+    my_end = my_start + cell.receptor.length * cell.receptor.stride
+    my_indices = set(range(my_start, my_end, cell.receptor.stride))
+    if not my_indices:
+        return 0.0
+
+    peer_covered = set()
+    for other in all_cells:
+        if other is cell or other.receptor is None:
+            continue
+        o_start = other.receptor.offset
+        o_end = o_start + other.receptor.length * other.receptor.stride
+        o_indices = set(range(o_start, o_end, other.receptor.stride))
+        peer_covered |= (my_indices & o_indices)
+
+    coverage = len(peer_covered) / len(my_indices)
+
+    # 推理稳定性
+    history = list(cell.mu_change_history)[-20:]
+    if not history:
+        stability = 1.0  # 无历史时默认稳定
+    else:
+        stability = 1.0 / (1.0 + sum(history) / len(history))
+
+    return coverage * stability
