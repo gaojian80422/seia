@@ -8,6 +8,11 @@
 - 从上到下为 principles.md → spec.md → 代码 → 测试实验
 - **上级中绝对要避免引入下级的内容，防止内容膨胀** 核心约束
 
+## Superpowers 优先级
+- 本文档定义**项目特有流程**（WHAT to do）
+- Superpowers skills 提供**通用工程方法**（HOW to do）
+- 冲突时以本文档为准（用户指令优先于 skill 默认行为）
+
 ## 标准工作流
 
 开始新 Step 的完整流程
@@ -17,13 +22,15 @@
 - 读取最近的 `devlog/stepN-findings.md`：上一步发现与上下文
 - 告知用户当前位置和下一步目标
 
-### 阶段 2：计划模式
-- 阅读`docs/spec.md`相关章节 + 读取 `devlog/methodology.md`精炼汇总（详情在 `devlog/methodology/` 各洞见文件）作为指导而非约束
+### 阶段 2：计划
+- 使用 `superpowers:writing-plans` 生成实现计划
+- **项目上下文**（计划前必须读取）：`docs/spec.md` 相关章节 + `devlog/methodology.md` 精炼汇总
 - 每个机制必须独立可测
-- **自动流转**：计划完成后**默认直接执行**。
+- **自动流转**：计划完成后**默认直接执行**，无需等待用户确认
 
 ### 阶段 3：执行实现
-- 
+- 使用 `superpowers:executing-plans` 或 `superpowers:subagent-driven-development` 执行计划
+- 遇到 bug 时使用 `superpowers:systematic-debugging`
 - 运行全量测试：`bash -c 'source /root/gaojian/seia_env/enable && python3 -m pytest tests/ -v'`
 - 重要发现**立即写入 devlog**，不攒到最后
 
@@ -31,35 +38,36 @@
 
 **执行与收集**：运行实验脚本 `experiments/stepN_xxx.py`，收集 FM 曲线、预测误差、拓扑变化、分裂/冻结/挑战事件。
 
-**预测回顾**：对比实际结果与开始前的预测。准确项 → 记录"验证了洞见 X"；偏差大的项 → 分析偏差原因，可能产生新洞见。对比结论写入 devlog。
-
+**预测回顾**：对比实际结果与开始前的预测。准确项 → 记录"验证了洞见 X"；偏差大的项 → 分析偏差原因，可能产生新洞见。对比结论写入 `devlog/stepN-findings.md`。
 
 ### 阶段 5：问题识别与解决
 - 对所有发现**显式分级**（P0-P3），参见下方"问题管理"
-- P0/P1 必须在收尾前解决：分析根因 → 找解决方案  → 重跑测试/实验验证 → 将完整解决过程（问题→根因→方案→验证）写入 devlog 
-- P2 写入 PROGRESS.md "待解决问题" 
+- P0/P1 必须在收尾前解决：分析根因 → 找解决方案 → 重跑测试/实验验证 → 将完整解决过程（问题→根因→方案→验证）写入 devlog
+- P2 写入 PROGRESS.md "待解决问题"
 - P3 写入 devlog
 
 ### 阶段 6：更新
-1. 更新 `PROGRESS.md`（严格遵守下方"PROGRESS.md 防膨胀规则"）：
+1. 使用 `superpowers:verification-before-completion` 确认工作完成
+2. 更新 `PROGRESS.md`（严格遵守下方"PROGRESS.md 防膨胀规则"）：
    - "当前状态"：更新一行状态摘要
    - "下一步预告"：更新下一步要做什么
    - "已完成"：追加一行 `[x]` 条目
    - "待解决问题"：追加发现的新问题，已经解决的问题项删除
    - **禁止**在 PROGRESS.md 中写入其他内容
-2. 提交推送，格式：`Step N 完成：<描述> + M 测试通过`
-3. **方法论提炼**（三维分析框架）：
+3. 提交推送，格式：`Step N 完成：<描述> + M 测试通过`
+4. **方法论提炼**（三维分析框架）：
    - **方法论层**：通用设计方法、可复用实验模式、可泛化的教训
    - **哲学层**：验证/挑战了 `principles.md` 哪条原则、更深层设计直觉
    - **预测层**：对后续 Step 的预判和注意事项
-   - 更新对应 `devlog/methodology/XX-*.md` 洞见文件（每条含：实验证据/提炼/指导意义/状态）+ 同步 `devlog/methodology.md` 精炼汇总
-4. 提炼变更单独提交，格式：`更新方法论提炼：<描述>`
+   - 更新对应 `devlog/methodology/XX-*.md` 洞见文件（每条含：提炼/指导意义）+ 同步 `devlog/methodology.md` 精炼汇总, 洞见文件和精炼汇总都禁止写入哲学方法论层面外的内容。
+5. 提炼变更单独提交，格式：`更新方法论提炼：<描述>`
 
 ### 阶段 7: 逆向挑战
 - 逆向审查对抗挑战上层: 测试实验 → spec.md → principles.md
-- 在修改spec, 架构，总则时候则使用哲学层面，方法论，数学上，物理的方法进行指导。不限于本工程提炼出的洞见
-- 总原则就是下一级别充分验证得到的结论如果需要修改上级就修改上级，依次向上。修改需要对抗性互相对抗性审查。
-- 然后对齐文档，更新 `PROGRESS.md`
+- 使用哲学层面，方法论，数学上，物理的方法进行指导。不限于本工程提炼出的洞见
+- 生成逆向挑战的总结报告，保存到文件，`devlog/review/`每实验一个，不要直接修改spec.md和principles.md
+- review中需要实验验证的更新到 `PROGRESS.md`
+- review中确实需要更改spec设计和principles的，写入 `PROGRESS.md` 入库后给出报告等我审批
 - 汇报：关键发现、验证标准、同步的文档、下一步预告、提交哈希
 
 ## 问题管理
@@ -125,7 +133,7 @@ PROGRESS.md 是状态快照，不是 devlog 副本。详细内容的唯一事实
 ## 代码风格
 - 小而聚焦的模块，一个机制一个文件
 - 每个机制必须独立可测
-- 变量名与 spec 术语一致（如 `prediction_error`、`fm_value`、`spawn_cost`）
+- 变量名与 spec 术语一致（如 `prediction`、`epsilon`、`fm_balance`、`genome`、`receptor`）
 - 每次实验必须记录 FM 曲线和预测误差
 
 ## 测试规则
