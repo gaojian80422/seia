@@ -90,9 +90,10 @@ class EvolutionRunner:
                 ids_before = {id(c) for c in system.cells}
                 states_before = {id(c): c.state for c in system.cells}
 
-                # 生成 observation（用 next_frame 作为预测目标）
-                _, next_frame = gen.step()
-                obs = ObservationFrame(raw=next_frame, timestamp=global_step)
+                # 生成 observation = [current | next]（与 MNIST [pixels|label] 同构）
+                current_frame, next_frame = gen.step()
+                full_obs = torch.cat([current_frame, next_frame])
+                obs = ObservationFrame(raw=full_obs, timestamp=global_step)
                 system.step(obs)
 
                 # 记录误差

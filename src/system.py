@@ -170,8 +170,8 @@ class System:
 
         new_cells = []
         for cell in self.cells:
-            if cell.state != CellState.ACTIVE:
-                continue
+            # FROZEN Cell 也可 EXPAND（环境变化时误差方差升高）
+            # 分裂出的子代是 ACTIVE 的，母体保持原状态
             if self._check_expand_adaptive(cell):
                 if cell.receptor is not None and cell.receptor.length > 1:
                     child = self._expand(cell)
@@ -210,7 +210,7 @@ class System:
                 for p in (layer.W.parameters() if hasattr(layer.W, 'parameters') else [])
             )
             fm = compute_fm(cell.error_history, param_count, cell.genome.inference_steps)
-            if fm >= 0:
+            if fm > 0:  # 严格正 FM：确认 Cell 确实在学习而非停滞
                 cell.state = CellState.FROZEN
                 print(f"  [step={self.step_count}] FREEZE (FM={fm:.6f}, plateau={cell._plateau_steps})")
 

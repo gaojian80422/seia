@@ -50,9 +50,10 @@ def check_criteria(results):
 
 
 if __name__ == "__main__":
+    # obs_dim = 2 * width（[current | next] 拼接）
     phases = [
-        Phase(name="ShiftSequence", generator_fn=make_shift, steps=1000, obs_dim=32),
-        Phase(name="Rule110", generator_fn=make_rule110, steps=1000, obs_dim=32),
+        Phase(name="ShiftSequence", generator_fn=make_shift, steps=1000, obs_dim=64),
+        Phase(name="Rule110", generator_fn=make_rule110, steps=1000, obs_dim=64),
     ]
     runner = EvolutionRunner(device="auto")
     results = runner.run(phases, seed_width=8)

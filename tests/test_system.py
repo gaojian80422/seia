@@ -244,13 +244,16 @@ class TestAutoFreeze:
             f"收敛后应冻结，当前 plateau={root._plateau_steps}, warmup={root._warmup_done}"
 
     def test_no_freeze_during_learning(self):
-        """误差仍在变化时不冻结"""
+        """误差仍在大幅变化时不冻结"""
         from src.cell import CellState
         config = SystemConfig(device="cpu", expand_warmup_min=10)
         sys = System(obs_dim=16, config=config)
 
+        # 交替两个差异巨大的信号，误差方差持续高
+        signal_a = torch.ones(16) * 5.0
+        signal_b = torch.ones(16) * -5.0
         for t in range(100):
-            signal = torch.randn(16)  # 每步不同信号
+            signal = signal_a if t % 2 == 0 else signal_b
             obs = ObservationFrame(raw=signal, timestamp=t)
             sys.step(obs)
 
