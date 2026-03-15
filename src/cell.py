@@ -1,6 +1,6 @@
+# src/cell.py — 完整替换
 """标准预测编码 Cell — spec §2, §4"""
 from __future__ import annotations
-import copy
 from collections import deque
 from enum import Enum, auto
 
@@ -22,8 +22,8 @@ class Cell:
     """标准 PC Cell — spec §2.1
 
     核心行为: predict→compare→adapt
-    推理: 迭代调整 μ 最小化 ||obs - W(μ)||²
-    学习: ΔW = lr · ε · μᵀ（局部 Hebbian）
+    推理: 迭代调整各层 μₙ 最小化 ||μₙ₋₁ - Wₙ(μₙ)||²
+    学习: ΔWₙ = lr · εₙ · μₙᵀ（逐层 Hebbian）
     """
 
     def __init__(self, genome: Genome, receptor: Receptor | None,
@@ -32,15 +32,13 @@ class Cell:
         self.receptor = receptor
         self.meta_learner = meta_learner
 
-        # 计算核心 — spec §2.1
-        self.mu = torch.zeros(genome.width)
+        # 计算核心 — spec §2.1: 分层 PC 单元栈
         obs_dim = receptor.output_dim if receptor else genome.width
-        self.W = build_generative_model(genome, obs_dim)
-        self.epsilon = torch.zeros(obs_dim)
+        self.pc_layers = build_generative_model(genome, obs_dim)
 
         # 层级关系
         self.children: list[Cell] = []
-        self.peers: list = []  # list[Link]，延迟导入避免循环
+        self.peers: list = []  # list[Link]
         self.parent: Cell | None = None
 
         # 自监控
@@ -48,133 +46,103 @@ class Cell:
         self.fm_balance: float = 0.0
         self.state = CellState.ACTIVE
 
+        # EXPAND 自适应 warmup — spec §5.1
+        self._warmup_variances: list[float] = []
+        self._baseline_mean: float | None = None
+        self._baseline_std: float | None = None
+        self._warmup_done: bool = False
+
         # 内部缓存
         self._observation: torch.Tensor | None = None
+
+    @property
+    def mu(self) -> torch.Tensor:
+        """最高层 μ — spec §2.1 对外接口"""
+        return self.pc_layers[0].mu
+
+    @mu.setter
+    def mu(self, value: torch.Tensor):
+        self.pc_layers[0].mu = value
+
+    @property
+    def epsilon(self) -> torch.Tensor:
+        """最底层 ε（observation 级误差）— spec §2.1 对外接口"""
+        return self.pc_layers[-1].epsilon
 
     def public_mu(self) -> torch.Tensor:
         """公开表征 μ[:pi_bandwidth] — spec §4.5"""
         return self.mu[:self.genome.pi_bandwidth]
 
-    def infer(self, obs: ObservationFrame | None = None,
-              steps: int | None = None,
-              observation: torch.Tensor | None = None):
-        """推理阶段: 迭代调整 μ 最小化预测误差 — spec §4.1
+    def compute_all_epsilons(self):
+        """计算所有层的 εₙ — Jacobi Phase A 原语"""
+        N = len(self.pc_layers)
+        for i in range(N):
+            if i < N - 1:
+                mu_below = self.pc_layers[i + 1].mu
+            else:
+                mu_below = self._observation
+            self.pc_layers[i].compute_epsilon(mu_below)
+
+    def update_all_mus(self, top_down: torch.Tensor | None = None):
+        """更新所有层的 μₙ — Jacobi Phase B 原语
 
         Args:
-            obs: 外部观察帧（叶子 Cell 使用）
-            steps: 推理步数（默认 genome.inference_steps）
-            observation: 直接提供 observation 张量（协调者/DEEPEN child 使用）
+            top_down: 来自 parent Cell 的 top-down 信号（作用于最高层）
+        """
+        alpha = self.genome.inference_alpha
+        N = len(self.pc_layers)
+        for i in range(N):
+            if i == 0:
+                epsilon_above = top_down
+            else:
+                epsilon_above = self.pc_layers[i - 1].epsilon
+            grad = self.pc_layers[i].inference_grad(epsilon_above)
+            self.pc_layers[i].mu = (self.pc_layers[i].mu + alpha * grad).detach()
+
+    def infer(self, obs: ObservationFrame | None = None,
+              steps: int | None = None,
+              observation: torch.Tensor | None = None,
+              top_down: torch.Tensor | None = None):
+        """完整推理循环 — spec §4.1
+
+        Autonomous 模式和单 Cell 测试调用此方法。
+        Jacobi 模式不调用此方法，由 System 调用单步原语。
         """
         if steps is None:
             steps = self.genome.inference_steps
-        alpha = self.genome.inference_alpha
-
         # 确定 observation
         if observation is not None:
             self._observation = observation
         elif obs is not None and self.receptor is not None:
             self._observation = self.receptor.extract(obs)
         elif self._observation is None:
-            return  # 无输入
-
-        # 推理迭代 — spec §4.1
-        self.mu = self.mu.detach()
+            return
         for _ in range(steps):
-            pred = self.W(self.mu)
-            self.epsilon = self._observation - pred
-            # 推理梯度 — spec §4.2
-            grad = self._inference_grad()
-            self.mu = self.mu + alpha * grad
-
-    def _inference_grad(self) -> torch.Tensor:
-        """计算推理梯度 ∂L/∂μ 的负数 — spec §4.2
-
-        单层无激活 → 解析梯度（spec §4.2a）
-        多层或含激活 → autograd fallback（spec §4.2b）
-        """
-        # 单层无激活时可用解析梯度
-        if (len(self.genome.layers) == 1
-                and self.genome.layers[0].activation == "none"):
-            first_layer = self.W[0] if isinstance(self.W, nn.Sequential) else self.W
-            op_name = self.genome.layers[0].operator
-            if op_name in OPERATOR_REGISTRY:
-                entry = OPERATOR_REGISTRY[op_name]
-                return entry.inference_grad(first_layer, self.mu, self.epsilon)
-        # 多层或含激活 → autograd fallback — spec §4.2b
-        mu_req = self.mu.detach().requires_grad_(True)
-        pred = self.W(mu_req)
-        L = 0.5 * ((self._observation - pred) ** 2).sum()
-        grad = torch.autograd.grad(L, mu_req)[0]
-        return -grad  # 返回梯度上升方向
+            self.compute_all_epsilons()
+            self.update_all_mus(top_down=top_down)
+        # 最终误差反映更新后的 μ — spec §4.1
+        self.compute_all_epsilons()
 
     def learn(self):
-        """学习阶段: ΔWₙ = lr · εₙ · μₙᵀ — spec §4.1, §4.3
-
-        单层: ΔW = lr · ε · μᵀ（局部 Hebbian）
-        多层: 每层独立计算局部误差 εₙ 和 ΔWₙ — spec §4.3
-        """
+        """学习阶段: 每个 PCLayer 独立 Hebbian 更新 — spec §4.3"""
         if self.state == CellState.FROZEN:
             return
         if self._observation is None:
             return
-        lr = self.genome.lr
-        n_layers = len(self.genome.layers)
+        for layer in self.pc_layers:
+            layer.learn(lr=self.genome.lr)
 
-        if n_layers == 1:
-            # 单层: 直接使用 epsilon — spec §4.1
-            first_layer = self.W[0] if isinstance(self.W, nn.Sequential) else self.W
-            if isinstance(first_layer, nn.Linear):
-                with torch.no_grad():
-                    delta = lr * torch.outer(self.epsilon, self.mu)
-                    first_layer.weight.data += delta
-        else:
-            # 多层: 按 spec §4.3 逐层计算局部误差和更新
-            # 收集前向激活: μ₀=observation, μ₁=layer0输出, ..., μₙ=μ（顶层）
-            self._multi_layer_learn(lr)
-
-    def _multi_layer_learn(self, lr: float):
-        """多层局部 Hebbian 更新 — spec §4.3
-
-        层级约定（生成方向: 高层→低层）:
-          μ₀ = observation（固定）
-          μₙ = self.mu（顶层，N=len(layers)）
-          Wₙ 从 μₙ 预测 μₙ₋₁
-          εₙ = μₙ₋₁ - Wₙ(μₙ)
-          ΔWₙ = lr · εₙ · μₙᵀ
-        """
-        # 用 autograd 计算每层参数的梯度（局部误差信号近似）— spec §4.3
-        params = list(self.W.parameters())
-        if not params:
-            return
-        inp = self.mu.detach().requires_grad_(True)
-        out = self.W(inp)
-        L = 0.5 * ((self._observation - out) ** 2).sum()
-        grads = torch.autograd.grad(L, params, allow_unused=True)
-
-        # 梯度下降更新所有线性层权重（等效于局部 Hebbian 近似）
-        with torch.no_grad():
-            grad_idx = 0
-            for module in self.W:
-                if isinstance(module, nn.Linear):
-                    w_grad = grads[grad_idx]
-                    b_grad = grads[grad_idx + 1]
-                    if w_grad is not None:
-                        module.weight.data -= lr * w_grad
-                    if b_grad is not None:
-                        module.bias.data -= lr * b_grad
-                    grad_idx += 2
+    def predict(self) -> torch.Tensor:
+        """最底层的生成预测（对 observation 的预测）"""
+        return self.pc_layers[-1].predict()
 
     def record_error(self):
         """记录误差到历史"""
         err = self.epsilon.norm().item()
         self.error_history.append(err)
 
-    def _rebuild_W(self):
-        """当 receptor 变化后重建 W — spec §5.6
-
-        注意: 当前重新初始化权重。后续可实现部分权重复制
-        （spec §3.2）以保留母体已学知识。
-        """
+    def _rebuild_pc_layers(self):
+        """当 receptor 变化后重建 pc_layers — spec §5.6"""
         obs_dim = self.receptor.output_dim if self.receptor else self.genome.width
         return build_generative_model(self.genome, obs_dim)
 

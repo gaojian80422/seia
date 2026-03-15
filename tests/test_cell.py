@@ -1,3 +1,4 @@
+# tests/test_cell.py — 完整替换
 """测试标准 PC Cell — spec §2, §4"""
 import torch
 import pytest
@@ -22,10 +23,10 @@ class TestCellCreation:
         assert simple_cell.parent is None
         assert len(simple_cell.children) == 0
 
-    def test_generative_model_built(self, simple_cell):
-        """W 应从 genome 自动构建 — spec §3.3"""
-        mu = simple_cell.mu
-        pred = simple_cell.W(mu)
+    def test_pc_layers_built(self, simple_cell):
+        """pc_layers 应从 genome 自动构建 — spec §2.1"""
+        assert len(simple_cell.pc_layers) == 1
+        pred = simple_cell.predict()
         assert pred.shape == (16,)  # receptor.output_dim
 
 
@@ -35,7 +36,6 @@ class TestInference:
         obs = ObservationFrame(raw=torch.randn(16), timestamp=0)
         mu_before = simple_cell.mu.clone()
         simple_cell.infer(obs)
-        # μ 应发生变化
         assert not torch.allclose(simple_cell.mu, mu_before)
 
     def test_inference_reduces_error(self, simple_cell):
@@ -43,23 +43,41 @@ class TestInference:
         obs = ObservationFrame(raw=torch.randn(16), timestamp=0)
         simple_cell.infer(obs, steps=1)
         err_1 = simple_cell.epsilon.norm().item()
-        simple_cell.mu.zero_()  # 重置
+        simple_cell.mu = torch.zeros(32)
         simple_cell.infer(obs, steps=20)
         err_20 = simple_cell.epsilon.norm().item()
         assert err_20 < err_1
 
     def test_inference_gradient_direction(self, simple_cell):
-        """μ 更新方向: μ + α·Wᵀε — spec §4.1"""
+        """μ 更新方向应减小误差 — spec §4.1"""
         obs = ObservationFrame(raw=torch.randn(16), timestamp=0)
-        simple_cell.mu.zero_()
-        observation = simple_cell.receptor.extract(obs)
-        pred = simple_cell.W(simple_cell.mu)
-        epsilon = observation - pred
-        # 手动计算一步
-        expected_grad = simple_cell.W[0].weight.T @ epsilon
+        simple_cell.mu = torch.zeros(32)
         simple_cell.infer(obs, steps=1)
-        # μ 应沿 Wᵀε 方向移动
-        assert torch.dot(simple_cell.mu, expected_grad) > 0
+        # 推理后误差应比零初始化时小
+        err_after = simple_cell.epsilon.norm().item()
+        simple_cell.mu = torch.zeros(32)
+        observation = simple_cell.receptor.extract(obs)
+        simple_cell._observation = observation
+        simple_cell.compute_all_epsilons()
+        err_before = simple_cell.epsilon.norm().item()
+        assert err_after < err_before
+
+    def test_compute_all_epsilons(self, simple_cell):
+        """compute_all_epsilons 应设置所有层的 ε"""
+        obs = ObservationFrame(raw=torch.randn(16), timestamp=0)
+        simple_cell._observation = simple_cell.receptor.extract(obs)
+        simple_cell.compute_all_epsilons()
+        assert simple_cell.epsilon.shape == (16,)
+        assert simple_cell.epsilon.norm().item() > 0
+
+    def test_update_all_mus(self, simple_cell):
+        """update_all_mus 应更新所有层的 μ"""
+        obs = ObservationFrame(raw=torch.randn(16), timestamp=0)
+        simple_cell._observation = simple_cell.receptor.extract(obs)
+        simple_cell.compute_all_epsilons()
+        mu_before = simple_cell.mu.clone()
+        simple_cell.update_all_mus()
+        assert not torch.allclose(simple_cell.mu, mu_before)
 
 
 class TestLearning:
@@ -67,9 +85,9 @@ class TestLearning:
         """学习应更新 W 权重 — spec §4.1"""
         obs = ObservationFrame(raw=torch.randn(16), timestamp=0)
         simple_cell.infer(obs)
-        w_before = simple_cell.W[0].weight.data.clone()
+        w_before = simple_cell.pc_layers[0].W.weight.data.clone()
         simple_cell.learn()
-        w_after = simple_cell.W[0].weight.data
+        w_after = simple_cell.pc_layers[0].W.weight.data
         assert not torch.allclose(w_before, w_after)
 
     def test_learn_reduces_error_over_time(self, simple_cell):
@@ -87,9 +105,9 @@ class TestLearning:
         simple_cell.state = CellState.FROZEN
         obs = ObservationFrame(raw=torch.randn(16), timestamp=0)
         simple_cell.infer(obs)
-        w_before = simple_cell.W[0].weight.data.clone()
+        w_before = simple_cell.pc_layers[0].W.weight.data.clone()
         simple_cell.learn()
-        assert torch.allclose(w_before, simple_cell.W[0].weight.data)
+        assert torch.allclose(w_before, simple_cell.pc_layers[0].W.weight.data)
 
     def test_frozen_cell_still_infers(self, simple_cell):
         """冻结 Cell 仍推理 — spec §4.4"""
@@ -100,9 +118,47 @@ class TestLearning:
         assert not torch.allclose(simple_cell.mu, mu_before)
 
 
+class TestMultiLayerCell:
+    def test_multi_layer_compute_all_epsilons(self):
+        """多层 Cell 的 compute_all_epsilons 应设置所有层 ε"""
+        genome = Genome(
+            layers=[
+                LayerGene("linear", out_features=64, activation="tanh"),
+                LayerGene("linear", out_features=16, activation="none"),
+            ],
+            width=32, pi_bandwidth=8,
+        )
+        cell = Cell(genome=genome, receptor=Receptor(0, 16, 1))
+        obs = ObservationFrame(raw=torch.randn(16), timestamp=0)
+        cell._observation = cell.receptor.extract(obs)
+        cell.compute_all_epsilons()
+        assert len(cell.pc_layers) == 2
+        assert cell.pc_layers[0].epsilon.shape == (64,)
+        assert cell.pc_layers[1].epsilon.shape == (16,)
+
+    def test_multi_layer_update_all_mus(self):
+        """多层 Cell 的 update_all_mus 应更新所有层 μ"""
+        genome = Genome(
+            layers=[
+                LayerGene("linear", out_features=64, activation="none"),
+                LayerGene("linear", out_features=16, activation="none"),
+            ],
+            width=32, pi_bandwidth=8, inference_alpha=0.1,
+        )
+        cell = Cell(genome=genome, receptor=Receptor(0, 16, 1))
+        obs = ObservationFrame(raw=torch.randn(16), timestamp=0)
+        cell._observation = cell.receptor.extract(obs)
+        cell.compute_all_epsilons()
+        mu0_before = cell.pc_layers[0].mu.clone()
+        mu1_before = cell.pc_layers[1].mu.clone()
+        cell.update_all_mus()
+        assert not torch.allclose(cell.pc_layers[0].mu, mu0_before)
+        assert not torch.allclose(cell.pc_layers[1].mu, mu1_before)
+
+
 class TestPIBandwidth:
     def test_public_representation(self, simple_cell):
         """公开表征 = μ[:pi_bandwidth] — spec §4.5"""
         pub = simple_cell.public_mu()
-        assert pub.shape == (8,)  # SEED_GENOME.pi_bandwidth
+        assert pub.shape == (8,)
         assert torch.allclose(pub, simple_cell.mu[:8])
