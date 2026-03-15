@@ -48,18 +48,20 @@ SEED_GENOME = Genome(
 
 def build_generative_model(genome: Genome, obs_dim: int) -> list:
     """基因组 → PCLayer 列表（确定性映射）— spec §3.3"""
+    import copy
     from src.pc_layer import PCLayer
-    # 维度推断 — spec §3.2
-    genome.layers[-1].out_features = obs_dim
-    genome.layers[0].in_features = genome.width
-    for i in range(1, len(genome.layers)):
-        genome.layers[i].in_features = genome.layers[i - 1].out_features
+    # 维度推断 — spec §3.2（操作副本，不修改传入 genome）
+    genes = [copy.copy(g) for g in genome.layers]
+    genes[-1].out_features = obs_dim
+    genes[0].in_features = genome.width
+    for i in range(1, len(genes)):
+        genes[i].in_features = genes[i - 1].out_features
     # 构建 PCLayer 列表
     activation_map = {
         "tanh": nn.Tanh, "relu": nn.ReLU, "gelu": nn.GELU,
     }
     pc_layers = []
-    for gene in genome.layers:
+    for gene in genes:
         entry = OPERATOR_REGISTRY[gene.operator]
         W = entry.build(
             in_features=gene.in_features,

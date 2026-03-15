@@ -71,6 +71,8 @@ class System:
             mu_old = {id(cell): cell.mu.clone() for cell in self.cells}
 
             # Phase A: 协调者更新 observation + 所有 Cell 计算 ε
+            # parent/children 关系由 COORDINATE 操作设置（spec §5.5，尚未实现）
+            # EXPAND 产生的是 peer 关系（通过 link_endpoints 维护）
             for cell in self.cells:
                 if cell.children:
                     cell._observation = torch.cat([
