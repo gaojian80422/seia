@@ -23,6 +23,10 @@
 | 6 | 学习机制 | 标准预测编码：迭代推理调整激活 + 局部权重更新 |
 | 7 | 参数策略 | 所有参数可演化（有初始值），冻结后才不变 |
 | 8 | 元学习 | 带元学习但可通过配置关闭，形成对照实验 |
+| 9 | 结构搜索策略 | 发育规则参数化：搜索生长规则而非结构本身（NDP/LNDP 2024） |
+| 10 | 结构决策信号 | 自由能 = 预测误差改善 - MDL 复杂度代价（奥卡姆剃刀） |
+| 11 | 饱和管理 | 稳态可塑性：慢时间尺度权重缩放，不换激活函数 |
+| 12 | 表征分化 | 侧向抑制（除法归一化）：推理后执行，驱动同层 Cell 自动分化 |
 
 ---
 
@@ -55,7 +59,11 @@ Cell {
     # === 自监控 ===
     error_history: deque         # 预测误差历史
     fm_balance: float            # FM 余额
-    state: ACTIVE | FROZEN       # 生命周期状态
+    state: ACTIVE | FROZEN | MARKED | BUFFERED  # 生命周期状态
+
+    # === 冻结相关 ===
+    frozen_error_baseline: float | None  # 冻结时的误差均值基线
+    _drift_alarm_steps: int = 0          # 环境漂移警报计数
 }
 ```
 
@@ -86,13 +94,38 @@ Genome {
     inference_steps: int         # 推理迭代步数
     inference_alpha: float       # 推理步长
 
-    # === 生命周期基因 ===
-    plateau_patience: int        # 误差平台期耐心
-    freeze_ratio: float          # 冻结阈值比例
-
     # === 变异基因 ===
     mutation_rate: float         # 数值参数变异幅度
-    structure_mutation_prob: float  # 结构变异概率
+
+    # === 发育基因（可演化的生长规则）===
+    developmental: DevelopmentalGene  # 详见 §3.6
+}
+
+DevelopmentalGene {
+    # === 生长规则 ===
+    expand_threshold: float = 0.5       # 误差方差阈值触发 EXPAND
+    expand_direction: str = "width"     # "width" | "depth"
+    expand_aggression: float = 0.3      # 过度生产因子（子代数 = max(1, round(aggression * 3))）
+    expand_gain_estimate: float = 1.0   # EXPAND 预期收益估计系数
+    struct_mutation_rate: float = 0.1   # 结构变异概率
+
+    # === 冻结规则 ===
+    freeze_patience: int = 50           # 稳定步数阈值
+    freeze_error_ratio: float = 0.1     # 误差方差/均值比阈值
+
+    # === 回收规则 ===
+    recycle_fm_threshold: float = 0.0   # FM 标记阈值
+    recycle_buffer_steps: int = 30      # 标记后缓冲期
+
+    # === 稳态可塑性（详见 §4.6）===
+    homeo_tau: float = 50.0             # 稳态时间常数
+    homeo_target: float = 0.3           # 目标活动水平
+
+    # === 侧向抑制（详见 §10.1.2）===
+    lateral_inhibition_strength: float = 0.5
+
+    # === 复杂度惩罚（详见 §6.1）===
+    complexity_alpha: float = 0.01      # MDL 复杂度权重
 }
 
 LayerGene {
@@ -173,7 +206,7 @@ child.genome.pi_bandwidth = clamp(
 # ... 所有数值参数类似处理
 ```
 
-**结构变异**（以 `structure_mutation_prob` 概率发生）：
+**结构变异**（以 `developmental.struct_mutation_rate` 概率发生，EXPAND 分裂时触发）：
 - 替换算子：随机选一层，换成另一种算子
 - 增加层：在随机位置插入一层（初始为恒等映射）
 - 删除层：随机移除一层（仅在 depth > 1 时）
@@ -181,23 +214,46 @@ child.genome.pi_bandwidth = clamp(
 - 从算子库导入：用预设算子或归档算子替换
 - toggle_adversarial：随机选一层，翻转 adversarial 标志（结构变异后权重随机初始化）
 
-结构变异后权重随机初始化；数值变异后权重从母体复制+扰动。
+**权重继承规则**：
+- 数值变异 → 权重从母体复制+扰动（最底层 pc_layers[-1] 按 receptor 重叠区域复制，其他层完整复制）
+- 结构变异 → 权重随机初始化（层数/算子改变后维度不匹配）
+- `mutate_structure` 返回标志 `structure_changed`，决定走哪条路径
 
 ### 3.5 种子基因组
 
 ```python
 SEED_GENOME = Genome(
     layers=[LayerGene("linear", "auto", 32, "tanh")],
-    width=32,                    # μ 的维度
+    width=32,
     pi_bandwidth=8,
     lr=1e-3,
     inference_steps=5,
     inference_alpha=0.1,
-    plateau_patience=50,
-    freeze_ratio=0.3,
     mutation_rate=0.1,
-    structure_mutation_prob=0.1,
+    developmental=DevelopmentalGene(),  # 全部使用默认值
 )
+```
+
+### 3.6 发育基因详述
+
+发育基因编码"生长规则"而非"结构本身"——搜索空间从"所有可能拓扑"压缩到"十几个实数参数"（参见 NDP/LNDP 2024, devlog/step35-research.md §一）。
+
+EXPAND 分裂时，子代继承母体的发育基因 + 数值变异。子代可能演化出比母体更激进（低 expand_threshold）或更保守（高 freeze_patience）的生长策略，由 FM 竞争自然选择。
+
+PARAM_CONSTRAINTS 范围约束：
+```
+expand_threshold:    [0.01, 5.0]
+expand_aggression:   [0.1,  2.0]    # 上限 → 最多 6 个子代
+expand_gain_estimate:[0.1, 10.0]
+struct_mutation_rate:[0.0,  0.5]
+freeze_patience:     [10,  200]
+freeze_error_ratio:  [0.01, 0.5]
+recycle_fm_threshold:[-1.0, 0.5]
+recycle_buffer_steps:[0,   100]
+homeo_tau:           [10.0, 200.0]
+homeo_target:        [0.05, 0.8]
+lateral_inhibition_strength: [0.0, 0.8]
+complexity_alpha:    [0.0,  1.0]
 ```
 
 ---
@@ -291,11 +347,37 @@ Layer n 的激活更新: μₙ ← μₙ + α · (Wₙᵀ · εₙ - εₙ₊₁
 
 ### 4.4 冻结后的行为
 
-- ACTIVE：推理 ✓ + 学习 ✓ + 元学习 ✓
-- FROZEN：推理 ✓ + 学习 ✗ + 元学习 ✗
-- 冻结 = "知识固化但仍能思考"，可被挑战者替换
+| 状态 | 推理(mu更新) | 学习(W更新) | FM 计算 | 可 EXPAND | 可被淘汰 |
+|------|:---:|:---:|:---:|:---:|:---:|
+| ACTIVE | Yes | Yes | Yes | Yes | → MARKED |
+| FROZEN | Yes | No | Yes | Yes | → MARKED |
+| MARKED | Yes | Yes | Yes | No | → BUFFERED |
+| BUFFERED | Yes | No | No | No | → RECYCLED |
 
-### 4.5 PI 通信
+冻结 = "知识固化但仍能思考"。MARKED = 给恢复机会。BUFFERED = 确认退场。详见 §6.4。
+
+### 4.5 稳态可塑性
+
+每个 PCLayer 维护慢时间尺度缩放因子 `gain`，管理激活函数饱和（参见 devlog/step35-research.md §2.5 突触缩放）：
+
+```
+gain: float = 1.0          # 初始值，纳入持久化
+τ = developmental.homeo_tau
+target = developmental.homeo_target
+
+# 每步更新
+activity = mean(|mu|)
+factor = clamp(1 + (target - activity) / τ, 0.9, 1.1)  # 单步变化 ≤ 10%
+gain = clamp(gain * factor, 0.01, 10.0)                  # 防缩零/爆炸
+
+# predict 时
+W_effective = W * gain
+prediction = activation_fn(W_effective @ mu)
+```
+
+gain 不参与梯度计算，是纯稳态调节。τ >> 学习率时间尺度（约慢 50 倍），不干扰正常 PC 学习。tanh 饱和时 gain 自动缩小使激活回到线性区。gain 纳入 checkpoint 持久化。
+
+### 4.6 PI 通信
 
 - 每个 Cell 的 μ 有 `genome.width` 维
 - 与邻居通信时只传输 μ 的前 `genome.pi_bandwidth` 维
@@ -404,27 +486,46 @@ coordinator.genome.layers = [LayerGene("linear",
 coordinator.receptor = None  # 协调者无感受器，输入来自子 Cell
 ```
 
-### 5.6 EXPAND 分裂时的感受器分割
+### 5.6 EXPAND 决策与感受器分配
 
-EXPAND 分裂时母体视野如何分配给子代：
-
+**EXPAND 决策（自由能评估）**：
 ```
-母体 Receptor: offset=O, length=L, stride=S
-
-分割策略（均匀二分）:
-  情况 A (stride > 1):
-    S_new = max(S//2, 1)
-    母体 → offset=O, length=L//2, stride=S_new              # 前半区域
-    子代 → offset=O+L//2*S_new, length=L//2, stride=S_new   # 后半区域（紧接母体末尾）
-
-  情况 B (stride = 1, 已是最高分辨率):
-    母体 → offset=O, length=L//2, stride=1    # 前半区域
-    子代 → offset=O+L//2, length=L-L//2, stride=1  # 后半区域（L-L//2 处理奇数）
-
-约束: 空间上连续不重叠、stride ≥ 1
-  注: 分裂后每个子代覆盖原始数据的子区域，分辨率可能提升（stride 减半）
-终止条件: length=1 时不再 EXPAND（无法进一步分割）
+# 替代单纯误差方差阈值
+expected_gain = current_error_variance * developmental.expand_gain_estimate
+expected_cost = developmental.complexity_alpha * log(estimated_new_params)
+触发条件: expected_gain > expected_cost 且 len(cells) + n_children <= max_cells
 ```
+
+**定向生长（GNG 式）**：分裂点按误差空间分布引导，而非固定中点二分：
+```
+error_profile = [mean_error_at(pos) for pos in receptor.range]
+weights = softmax(error_profile)
+split_point = weighted_sum(positions, weights)  # 误差密集区域获得更多 Cell
+```
+
+**过度生产**：
+```
+n_children = max(1, round(developmental.expand_aggression * 3))  # 1-6
+n_children = min(n_children, max_cells - len(cells))
+```
+
+**感受器分配算法 `allocate_receptors`**：
+```
+# 按误差累积分布切割为 n_children+1 份（母体 + N 子代）
+cumulative = cumsum(error_profile) / sum(error_profile)
+boundaries = [searchsorted(cumulative, i/(n_children+1)) for i in 1..n_children]
+
+# 子代感受野有小幅重叠（overlap_margin），自然形成竞争区
+overlap_margin = max(1, length // (n_children * 4))
+
+# 母体保留第一个区间，子代各取一个区间 ± overlap_margin
+```
+
+子代间允许小幅重叠以形成竞争区（§6.3）。母体 + 所有子代的并集 ≥ 原母体感受野。
+
+**退化行为**：n_children=1, overlap=0 时等价于现有均匀二分。
+
+**约束**：stride ≥ 1，length=1 时不再 EXPAND，感受器下限保护（§5.1）。
 
 ### 5.7 DEEPEN 分裂的数据流方向
 
@@ -458,21 +559,23 @@ child.ε = μ_mother[:pi_bandwidth] - child.W(μ_child)
 
 ## 第六章：评分与竞争系统
 
-### 6.1 FM 重定义
+### 6.1 自由能 FM
+
+FM 基于自由能原理重新定义——结构决策同时考虑准确度和模型复杂度（MDL/奥卡姆剃刀）：
 
 ```
-FM_i = ΔPredictionQuality_i / Energy_i
+raw_fm = (accuracy_gain - complexity_cost) / inference_steps
 
-ΔPredictionQuality:
-  窗口 W 内的误差下降量 = mean(ε_history[前半]) - mean(ε_history[后半])
-  新生 Cell（无历史）: FM = 0，warmup 期不参与竞争排名
+accuracy_gain = mean(ε_history[前半]) - mean(ε_history[后半])
+complexity_cost = α * log(param_count)    # MDL 描述长度近似
+α = developmental.complexity_alpha
 
-Energy = W.param_count × genome.inference_steps
-  # param_count 已隐含 width 信息（Linear: params = in × out）
-  # inference_steps 乘入以惩罚低效推理
+新生 Cell（error_history < 4）: FM = 0，warmup 期不参与竞争排名
 ```
 
-推理步数进入能量公式——驱动系统演化出高效推理。
+**与旧 FM 的区别**：旧公式 `delta / (param_count * inference_steps)` 将 param_count 视为线性运行成本。新公式将 param_count 以 log 形式移入复杂度惩罚项——更符合 MDL 理论（模型复杂度的信息论代价是对数量级的）。α=0 时退化为 `accuracy_gain / inference_steps`。
+
+raw_fm 用于所有生命周期决策（FREEZE/MARKED/RECYCLE）。竞争区排名（§6.3）仅加速淘汰，不修改 raw_fm 数值。
 
 ### 6.2 三维评价
 
@@ -504,32 +607,49 @@ AP = -slope(error_history[-window:])
   # 注：当前复用训练误差历史，未来可引入 hold-out 样本评估泛化 AP
 ```
 
-### 6.3 竞争场景
+### 6.3 竞争区与竞争场景
 
-- **同级 peer 竞争**：FM 排名淘汰，SI/AP 保护有结构价值或高潜力的 Cell
+**竞争区定义**：感受野重叠度超过阈值的 Cell 构成竞争群组：
+```
+def find_competition_group(cell, all_cells, overlap_threshold=0.3):
+    return [c for c in all_cells if c is not cell
+            and receptor_overlap(cell, c) > overlap_threshold]
+```
+
+过度生产（§5.6）的子代感受野与母体/兄弟有重叠 → 自然形成竞争区 → FM 竞争 → 修剪。竞争区同时作为侧向抑制（§10.1.2）的作用域。
+
+**竞争场景**：
+- **竞争区内排名**：raw_fm 排名最末且 < 0 的 Cell 加速淘汰（_negative_fm_steps 额外 +1）
 - **算子竞争**：分裂变异出不同结构，FM 自然选出最适合的算子
-- **冻结者 vs 挑战者**：环境漂移时挑战者替换过时的冻结者
+- **冻结者 vs 挑战者**：环境漂移时冻结者进入 MARKED，挑战者替换
 
-### 6.4 淘汰与回收
+### 6.4 淘汰与回收（三阶段：标记-缓冲-清除）
 
+**状态转移**：
 ```
-FM > 0                                    → KEEP
-FM = 0（新生 Cell warmup 期）              → 保护，不参与淘汰判定
-FM ≤ 0 但 SI > si_threshold（默认 0.3）    → KEEP_REDUNDANCY
-FM ≤ 0 但 AP > ap_threshold（默认 0.01）   → KEEP_POTENTIAL
-FM < 0 持续 recycle_patience 步
-  且 SI ≤ si_threshold
-  且 AP ≤ ap_threshold                     → RECYCLE
+ACTIVE  → FROZEN    : raw_fm > 0 + 误差方差/均值 < freeze_error_ratio 持续 freeze_patience 步
+ACTIVE  → MARKED    : raw_fm < recycle_fm_threshold 持续 recycle_patience 步
+FROZEN  → MARKED    : 环境漂移（recent_error > frozen_error_baseline * 1.5 持续 freeze_patience 步）
+MARKED  → ACTIVE    : raw_fm 恢复 > 0（取消标记，_negative_fm_steps 清零）
+MARKED  → BUFFERED  : 标记后 recycle_buffer_steps 步仍未恢复
+BUFFERED → RECYCLED : 缓冲期结束
 ```
 
-淘汰判定始终执行，不受 max_cells 限制（达到上限时更应淘汰以回收资源）。
+**竞争加速**：竞争区（§6.3）内排名最末且 raw_fm < 0 的 Cell，`_negative_fm_steps` 额外 +1，加速进入 MARKED。
 
-回收操作：
+**SI/AP 保护**（仅 ACTIVE → MARKED 判定时生效）：
+```
+FM ≤ 0 但 SI > si_threshold（默认 0.3）    → 保护，不标记
+FM ≤ 0 但 AP > ap_threshold（默认 0.01）   → 保护，不标记
+```
+
+淘汰判定覆盖 ACTIVE 和 FROZEN Cell（不再跳过 FROZEN）。
+
+**RECYCLED 回收操作**：
 1. 解除 link_endpoints 中相关 Link 引用
 2. 子 Cell 重新挂载为无 parent 状态
-3. 冻结过的 genome 归档到算子库
-4. FM 余额归还（当前丢弃，未来可分配给 parent/peer）
-5. 从 cells 集合中移除
+3. 冻结过的 genome 归档到算子库（预留）
+4. 从 cells 集合中移除
 
 ---
 
@@ -816,6 +936,25 @@ Autonomous 模式使用 `cell.infer()` 完整循环（内部调用同一对原�
 **child_offset 操作定义**：`parent.child_offset(cell_i) = sum(children[j].pi_bandwidth for j < i)`，即 cell_i 在 parent.observation 拼接向量中的起始偏移。
 
 这是标准 PC 的同步推理方案——信息同时自底向上和自顶向下流动，在全局收敛时所有层级的 μ 和 ε 同时稳定。
+
+### 10.1.2 侧向抑制（推理后处理）
+
+Jacobi 推理收敛后，对竞争区（感受野重叠的 Cell 集合，§6.3）内的 Cell 执行除法归一化：
+
+```
+def apply_lateral_inhibition(competition_group):
+    if len(competition_group) <= 1:
+        return
+    activities = [norm(cell.mu) for cell in competition_group]
+    total = sum(activities) + 1e-8
+    for cell, act in zip(competition_group, activities):
+        suppression = act / total
+        s = cell.genome.developmental.lateral_inhibition_strength
+        scale = max(0.3, (1 - s) + s * suppression)  # 下限防过度压缩
+        cell.mu *= scale
+```
+
+**设计要点**：在推理循环**之后**执行，不干扰 PC 迭代收敛。只缩放 mu 幅度，保持方向。s=0 时无影响（退化为现有行为）。驱动同层 Cell 自动分化出不同表征——活跃的保持，不活跃的被抑制（参见皮层柱自组织，devlog/step35-research.md §2.3）。
 
 ### 10.2 并行性
 
