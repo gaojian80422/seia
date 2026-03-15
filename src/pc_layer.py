@@ -44,10 +44,13 @@ class PCLayer:
         """推理梯度: Wᵀε - ε_above — spec §4.3
 
         前置条件: 必须先调用 compute_epsilon()
-        无激活 + 已注册算子 → 解析梯度（spec §4.2a）
+        无激活 + 非对抗 + 已注册算子 → 解析梯度（spec §4.2a）
         其他 → autograd fallback（spec §4.2b）
         """
-        if self.activation_fn is None and self.operator_name in OPERATOR_REGISTRY:
+        use_analytic = (self.activation_fn is None
+                        and not getattr(self.W, 'is_adversarial', False)
+                        and self.operator_name in OPERATOR_REGISTRY)
+        if use_analytic:
             entry = OPERATOR_REGISTRY[self.operator_name]
             bottom_up = entry.inference_grad(self.W, self.mu, self.epsilon)
         else:
@@ -65,7 +68,9 @@ class PCLayer:
 
     def learn(self, lr: float):
         """Hebbian 权重更新: ΔW = lr · ε · μᵀ — spec §4.3"""
-        if isinstance(self.W, nn.Linear):
+        if getattr(self.W, 'is_adversarial', False):
+            self.W.learn(self.epsilon, self.mu, lr)
+        elif isinstance(self.W, nn.Linear):
             with torch.no_grad():
                 self.W.weight.data += lr * torch.outer(self.epsilon, self.mu)
         # 非 Linear 算子后续通过 OPERATOR_REGISTRY 扩展学习方法

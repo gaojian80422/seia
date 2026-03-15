@@ -152,3 +152,85 @@ class TestPCLayerLearn:
         expected1 = obs - W1(layer1.mu)
         assert torch.allclose(layer0.epsilon, expected0)
         assert torch.allclose(layer1.epsilon, expected1)
+
+
+from src.adversarial import AdversarialWrapper
+
+
+class TestPCLayerAdversarialLearn:
+    def _make_adversarial_layer(self):
+        """创建一个含 AdversarialWrapper 的 PCLayer"""
+        pos = nn.Linear(8, 4, bias=False)
+        neg = nn.Linear(8, 4, bias=False)
+        w = AdversarialWrapper(pos, neg, adv_lr_scale=0.5)
+        return PCLayer(W=w, activation_fn=None, in_features=8,
+                       out_features=8, operator_name="linear")
+
+    def test_adversarial_learn_delegates(self):
+        """对抗层 learn 委托给 AdversarialWrapper"""
+        layer = self._make_adversarial_layer()
+        layer.mu = torch.randn(8)
+        mu_below = torch.randn(8)
+        layer.compute_epsilon(mu_below)
+        w_pos_before = layer.W.W_pos.weight.data.clone()
+        w_neg_before = layer.W.W_neg.weight_orig.data.clone()
+        layer.learn(lr=0.01)
+        # W⁺ 应改变 (Hebbian)
+        assert not torch.allclose(layer.W.W_pos.weight.data, w_pos_before)
+        # W⁻ 应改变 (anti-Hebbian)
+        assert not torch.allclose(layer.W.W_neg.weight_orig.data, w_neg_before)
+
+    def test_adversarial_learn_directions(self):
+        """W⁺ Hebbian 方向, W⁻ anti-Hebbian 方向"""
+        layer = self._make_adversarial_layer()
+        layer.mu = torch.ones(8)
+        layer.epsilon = torch.ones(8)
+        w_pos_before = layer.W.W_pos.weight.data.clone()
+        w_neg_before = layer.W.W_neg.weight_orig.data.clone()
+        layer.learn(lr=0.01)
+        # W⁺: += lr * outer(eps_pos, mu) → 权重增大
+        delta_pos = layer.W.W_pos.weight.data - w_pos_before
+        assert (delta_pos > 0).all()
+        # W⁻: -= adv_lr * outer(eps_neg, mu) → 权重减小
+        delta_neg = layer.W.W_neg.weight_orig.data - w_neg_before
+        assert (delta_neg < 0).all()
+
+
+class TestPCLayerAdversarialInferenceGrad:
+    def _make_adversarial_layer(self, with_activation=False):
+        pos = nn.Linear(8, 4, bias=False)
+        neg = nn.Linear(8, 4, bias=False)
+        w = AdversarialWrapper(pos, neg)
+        act = nn.Tanh() if with_activation else None
+        return PCLayer(W=w, activation_fn=act, in_features=8,
+                       out_features=8, operator_name="linear")
+
+    def test_adversarial_inference_grad_shape(self):
+        """对抗层推理梯度形状正确"""
+        layer = self._make_adversarial_layer()
+        layer.mu = torch.randn(8)
+        mu_below = torch.randn(8)
+        layer.compute_epsilon(mu_below)
+        grad = layer.inference_grad()
+        assert grad.shape == (8,)
+
+    def test_adversarial_inference_grad_reduces_error(self):
+        """沿推理梯度方向移动应减小预测误差"""
+        layer = self._make_adversarial_layer()
+        layer.mu = torch.randn(8)
+        mu_below = torch.randn(8)
+        layer.compute_epsilon(mu_below)
+        old_err = layer.epsilon.norm()
+        grad = layer.inference_grad()
+        layer.mu = layer.mu + 0.01 * grad
+        layer.compute_epsilon(mu_below)
+        assert layer.epsilon.norm() < old_err
+
+    def test_adversarial_with_activation(self):
+        """对抗层 + activation 走 autograd fallback"""
+        layer = self._make_adversarial_layer(with_activation=True)
+        layer.mu = torch.randn(8)
+        mu_below = torch.randn(8)
+        layer.compute_epsilon(mu_below)
+        grad = layer.inference_grad()
+        assert grad.shape == (8,)
