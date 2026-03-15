@@ -30,6 +30,12 @@ class SystemConfig:
     # EXPAND 自适应阈值 — spec §5.1
     expand_warmup_min: int = 50             # warmup 最少方差样本数
     expand_z_threshold: float = 2.0         # Z 值
+    min_receptor_length: int = 0            # 感受器下限（0=自适应: max(obs_dim//16, 4)）
+    # 淘汰阈值 — spec §6.4
+    si_threshold: float = 0.3              # SI 保护阈值
+    ap_threshold: float = 0.01             # AP 保护阈值
+    # 设备
+    device: str = "auto"                   # "auto" | "cuda" | "cpu"
 
 
 # 可演化参数的合法范围 — spec §12.3
