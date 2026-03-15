@@ -33,9 +33,14 @@ class TestGenome:
 class TestBuildGenerativeModel:
     def test_single_layer_linear(self):
         genome = copy.deepcopy(SEED_GENOME)
-        model = build_generative_model(genome, obs_dim=16)
-        mu = torch.randn(genome.width)
-        pred = model(mu)
+        pc_layers = build_generative_model(genome, obs_dim=16)
+        assert isinstance(pc_layers, list)
+        assert len(pc_layers) == 1
+        assert pc_layers[0].in_features == 32  # genome.width
+        assert pc_layers[0].out_features == 16  # obs_dim
+        # 验证 predict 可工作
+        pc_layers[0].mu = torch.randn(32)
+        pred = pc_layers[0].predict()
         assert pred.shape == (16,)
 
     def test_multi_layer(self):
@@ -46,17 +51,20 @@ class TestBuildGenerativeModel:
             ],
             width=32, pi_bandwidth=8,
         )
-        model = build_generative_model(genome, obs_dim=16)
-        mu = torch.randn(32)
-        pred = model(mu)
-        assert pred.shape == (16,)
+        pc_layers = build_generative_model(genome, obs_dim=16)
+        assert len(pc_layers) == 2
+        assert pc_layers[0].in_features == 32
+        assert pc_layers[0].out_features == 64
+        assert pc_layers[0].activation_fn is not None  # tanh
+        assert pc_layers[1].in_features == 64
+        assert pc_layers[1].out_features == 16
+        assert pc_layers[1].activation_fn is None  # none
 
     def test_obs_dim_override(self):
         """最后一层 out_features 被强制设为 obs_dim — spec §3.3"""
         genome = copy.deepcopy(SEED_GENOME)
-        model = build_generative_model(genome, obs_dim=100)
-        mu = torch.randn(32)
-        assert model(mu).shape == (100,)
+        pc_layers = build_generative_model(genome, obs_dim=100)
+        assert pc_layers[-1].out_features == 100
 
 
 class TestMutation:

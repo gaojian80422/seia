@@ -46,29 +46,37 @@ SEED_GENOME = Genome(
 )
 
 
-def build_generative_model(genome: Genome, obs_dim: int) -> nn.Module:
-    """基因组 → 生成模型（确定性映射）— spec §3.3"""
-    layers_list: list[nn.Module] = []
+def build_generative_model(genome: Genome, obs_dim: int) -> list:
+    """基因组 → PCLayer 列表（确定性映射）— spec §3.3"""
+    from src.pc_layer import PCLayer
     # 维度推断 — spec §3.2
     genome.layers[-1].out_features = obs_dim
     genome.layers[0].in_features = genome.width
     for i in range(1, len(genome.layers)):
         genome.layers[i].in_features = genome.layers[i - 1].out_features
-    # 构建
+    # 构建 PCLayer 列表
     activation_map = {
         "tanh": nn.Tanh, "relu": nn.ReLU, "gelu": nn.GELU,
     }
+    pc_layers = []
     for gene in genome.layers:
         entry = OPERATOR_REGISTRY[gene.operator]
-        layer = entry.build(
+        W = entry.build(
             in_features=gene.in_features,
             out_features=gene.out_features,
             **gene.params,
         )
-        layers_list.append(layer)
+        activation_fn = None
         if gene.activation != "none" and gene.activation in activation_map:
-            layers_list.append(activation_map[gene.activation]())
-    return nn.Sequential(*layers_list)
+            activation_fn = activation_map[gene.activation]()
+        pc_layers.append(PCLayer(
+            W=W,
+            activation_fn=activation_fn,
+            in_features=gene.in_features,
+            out_features=gene.out_features,
+            operator_name=gene.operator,
+        ))
+    return pc_layers
 
 
 def mutate_numeric(parent: Genome) -> Genome:

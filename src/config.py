@@ -25,6 +25,11 @@ class SystemConfig:
     available_operators: list[str] = field(
         default_factory=lambda: ["linear", "conv1d", "conv2d", "attention"]
     )
+    # 推理控制 — spec §10.1.1
+    inference_mode: str = "jacobi"          # "jacobi" | "autonomous"
+    # EXPAND 自适应阈值 — spec §5.1
+    expand_warmup_min: int = 50             # warmup 最少方差样本数
+    expand_z_threshold: float = 2.0         # Z 值
 
 
 # 可演化参数的合法范围 — spec §12.3
