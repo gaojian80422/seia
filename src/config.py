@@ -43,6 +43,7 @@ PARAM_CONSTRAINTS = {
     "freeze_ratio": {"min": 0.01, "max": 0.99},
     "mutation_rate": {"min": 0.001, "max": 0.5},
     "structure_mutation_prob": {"min": 0.0, "max": 0.5},
+    "adv_lr_scale": {"min": 0.01, "max": 1.0},
 }
 
 

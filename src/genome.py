@@ -21,6 +21,8 @@ class LayerGene:
     activation: str = "tanh"
     in_features: Optional[int] = None
     params: dict = field(default_factory=dict)
+    adversarial: bool = False           # 对抗双路径修饰符
+    adv_lr_scale: float = 0.1           # W⁻ 学习率缩放
 
 
 @dataclass
@@ -50,6 +52,7 @@ def build_generative_model(genome: Genome, obs_dim: int) -> list:
     """基因组 → PCLayer 列表（确定性映射）— spec §3.3"""
     import copy
     from src.pc_layer import PCLayer
+    from src.adversarial import AdversarialWrapper
     # 维度推断 — spec §3.2（操作副本，不修改传入 genome）
     genes = [copy.copy(g) for g in genome.layers]
     genes[-1].out_features = obs_dim
@@ -63,11 +66,20 @@ def build_generative_model(genome: Genome, obs_dim: int) -> list:
     pc_layers = []
     for gene in genes:
         entry = OPERATOR_REGISTRY[gene.operator]
-        W = entry.build(
-            in_features=gene.in_features,
-            out_features=gene.out_features,
-            **gene.params,
-        )
+        if gene.adversarial:
+            half = gene.out_features // 2
+            other = gene.out_features - half
+            pos = entry.build(in_features=gene.in_features,
+                              out_features=half, **gene.params)
+            neg = entry.build(in_features=gene.in_features,
+                              out_features=other, **gene.params)
+            W = AdversarialWrapper(pos, neg, adv_lr_scale=gene.adv_lr_scale)
+        else:
+            W = entry.build(
+                in_features=gene.in_features,
+                out_features=gene.out_features,
+                **gene.params,
+            )
         activation_fn = None
         if gene.activation != "none" and gene.activation in activation_map:
             activation_fn = activation_map[gene.activation]()

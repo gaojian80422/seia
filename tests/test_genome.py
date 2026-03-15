@@ -1,5 +1,6 @@
 """测试 Genome、LayerGene、生成模型构建和变异 — spec §3"""
 import torch
+import torch.nn as nn
 import pytest
 from src.genome import Genome, LayerGene, build_generative_model, SEED_GENOME
 from src.genome import mutate_numeric, mutate_structure
@@ -15,6 +16,18 @@ class TestLayerGene:
     def test_default_in_features(self):
         g = LayerGene(operator="linear", out_features=32)
         assert g.in_features is None  # 自动推断
+
+    def test_adversarial_defaults(self):
+        """adversarial 默认 False, adv_lr_scale 默认 0.1"""
+        g = LayerGene(operator="linear", out_features=32)
+        assert g.adversarial is False
+        assert g.adv_lr_scale == 0.1
+
+    def test_adversarial_explicit(self):
+        g = LayerGene(operator="linear", out_features=32,
+                      adversarial=True, adv_lr_scale=0.3)
+        assert g.adversarial is True
+        assert g.adv_lr_scale == 0.3
 
 
 class TestGenome:
@@ -65,6 +78,68 @@ class TestBuildGenerativeModel:
         genome = copy.deepcopy(SEED_GENOME)
         pc_layers = build_generative_model(genome, obs_dim=100)
         assert pc_layers[-1].out_features == 100
+
+    def test_adversarial_single_layer(self):
+        """adversarial=True 时构建 AdversarialWrapper"""
+        from src.adversarial import AdversarialWrapper
+        genome = Genome(
+            layers=[LayerGene("linear", out_features=32, activation="tanh",
+                              adversarial=True, adv_lr_scale=0.2)],
+            width=16, pi_bandwidth=8,
+        )
+        pc_layers = build_generative_model(genome, obs_dim=32)
+        assert len(pc_layers) == 1
+        assert isinstance(pc_layers[0].W, AdversarialWrapper)
+        assert pc_layers[0].W.half_pos == 16  # 32 // 2
+        assert pc_layers[0].W.half_neg == 16
+        assert pc_layers[0].W.adv_lr_scale == 0.2
+        assert pc_layers[0].in_features == 16
+        assert pc_layers[0].out_features == 32
+
+    def test_adversarial_predict_works(self):
+        """对抗层 predict 可正常工作"""
+        genome = Genome(
+            layers=[LayerGene("linear", out_features=16, activation="tanh",
+                              adversarial=True)],
+            width=8, pi_bandwidth=4,
+        )
+        pc_layers = build_generative_model(genome, obs_dim=16)
+        pc_layers[0].mu = torch.randn(8)
+        pred = pc_layers[0].predict()
+        assert pred.shape == (16,)
+
+    def test_adversarial_odd_out_features(self):
+        """奇数 out_features 正确处理"""
+        from src.adversarial import AdversarialWrapper
+        genome = Genome(
+            layers=[LayerGene("linear", out_features=17, activation="none",
+                              adversarial=True)],
+            width=8, pi_bandwidth=4,
+        )
+        pc_layers = build_generative_model(genome, obs_dim=17)
+        w = pc_layers[0].W
+        assert isinstance(w, AdversarialWrapper)
+        assert w.half_pos + w.half_neg == 17
+
+    def test_mixed_adversarial_layers(self):
+        """多层混合: 一层对抗，一层正常"""
+        from src.adversarial import AdversarialWrapper
+        genome = Genome(
+            layers=[
+                LayerGene("linear", out_features=64, activation="tanh",
+                          adversarial=True),
+                LayerGene("linear", out_features=16, activation="none",
+                          adversarial=False),
+            ],
+            width=32, pi_bandwidth=8,
+        )
+        pc_layers = build_generative_model(genome, obs_dim=16)
+        assert isinstance(pc_layers[0].W, AdversarialWrapper)
+        assert isinstance(pc_layers[1].W, nn.Linear)
+        assert pc_layers[0].in_features == 32
+        assert pc_layers[0].out_features == 64
+        assert pc_layers[1].in_features == 64
+        assert pc_layers[1].out_features == 16
 
 
 class TestMutation:
