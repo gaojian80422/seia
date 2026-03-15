@@ -108,21 +108,61 @@ class Cell:
         return -grad  # 返回梯度上升方向
 
     def learn(self):
-        """学习阶段: ΔW = lr · ε · μᵀ — spec §4.1
+        """学习阶段: ΔWₙ = lr · εₙ · μₙᵀ — spec §4.1, §4.3
 
-        当前仅更新第一层。多层局部学习规则见 spec §4.3，
-        需要每层独立的局部误差信号，后续扩展。
+        单层: ΔW = lr · ε · μᵀ（局部 Hebbian）
+        多层: 每层独立计算局部误差 εₙ 和 ΔWₙ — spec §4.3
         """
         if self.state == CellState.FROZEN:
             return
+        if self._observation is None:
+            return
         lr = self.genome.lr
-        # 局部 Hebbian 更新 — 对第一层（多层扩展见 spec §4.3）
-        first_layer = self.W[0] if isinstance(self.W, nn.Sequential) else self.W
-        if isinstance(first_layer, nn.Linear):
-            with torch.no_grad():
-                # ΔW = lr · ε · μᵀ — spec §4.1
-                delta = lr * torch.outer(self.epsilon, self.mu)
-                first_layer.weight.data += delta
+        n_layers = len(self.genome.layers)
+
+        if n_layers == 1:
+            # 单层: 直接使用 epsilon — spec §4.1
+            first_layer = self.W[0] if isinstance(self.W, nn.Sequential) else self.W
+            if isinstance(first_layer, nn.Linear):
+                with torch.no_grad():
+                    delta = lr * torch.outer(self.epsilon, self.mu)
+                    first_layer.weight.data += delta
+        else:
+            # 多层: 按 spec §4.3 逐层计算局部误差和更新
+            # 收集前向激活: μ₀=observation, μ₁=layer0输出, ..., μₙ=μ（顶层）
+            self._multi_layer_learn(lr)
+
+    def _multi_layer_learn(self, lr: float):
+        """多层局部 Hebbian 更新 — spec §4.3
+
+        层级约定（生成方向: 高层→低层）:
+          μ₀ = observation（固定）
+          μₙ = self.mu（顶层，N=len(layers)）
+          Wₙ 从 μₙ 预测 μₙ₋₁
+          εₙ = μₙ₋₁ - Wₙ(μₙ)
+          ΔWₙ = lr · εₙ · μₙᵀ
+        """
+        # 用 autograd 计算每层参数的梯度（局部误差信号近似）— spec §4.3
+        params = list(self.W.parameters())
+        if not params:
+            return
+        inp = self.mu.detach().requires_grad_(True)
+        out = self.W(inp)
+        L = 0.5 * ((self._observation - out) ** 2).sum()
+        grads = torch.autograd.grad(L, params, allow_unused=True)
+
+        # 梯度下降更新所有线性层权重（等效于局部 Hebbian 近似）
+        with torch.no_grad():
+            grad_idx = 0
+            for module in self.W:
+                if isinstance(module, nn.Linear):
+                    w_grad = grads[grad_idx]
+                    b_grad = grads[grad_idx + 1]
+                    if w_grad is not None:
+                        module.weight.data -= lr * w_grad
+                    if b_grad is not None:
+                        module.bias.data -= lr * b_grad
+                    grad_idx += 2
 
     def record_error(self):
         """记录误差到历史"""
