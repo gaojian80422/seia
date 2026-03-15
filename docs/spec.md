@@ -101,7 +101,11 @@ LayerGene {
     out_features: int            # 输出维度
     activation: str              # "tanh" | "relu" | "gelu" | "none"
     params: dict                 # 算子特有参数
+    adversarial: bool = False    # 对抗双路径修饰符（详见下方）
+    adv_lr_scale: float = 0.1    # W⁻ 学习率 = lr × adv_lr_scale
 }
+
+**对抗双路径修饰符**：当 `adversarial=True` 时，该层自动拆分为 W⁺（半宽度，Hebbian）+ W⁻（半宽度，spectral norm，anti-Hebbian）。构建时由 AdversarialWrapper 包装底层算子。参数量守恒（两路各半宽度），FM 竞争公平。对抗是架构层面的结构模式，与算子类型正交——任何注册算子均可被包装。种子不启用，通过 `toggle_adversarial` 结构变异涌现。
 ```
 
 ### 3.2 维度推断规则
@@ -141,9 +145,17 @@ def build_generative_model(genome: Genome, obs_dim: int) -> nn.Module:
         genome.layers[i].in_features = genome.layers[i-1].out_features
     # 构建
     for gene in genome.layers:
-        layer = OPERATOR_REGISTRY[gene.operator].build(
-            gene.in_features, gene.out_features, **gene.params
-        )
+        if gene.adversarial:
+            half = gene.out_features // 2
+            other = gene.out_features - half
+            pos = OPERATOR_REGISTRY[gene.operator].build(gene.in_features, half, **gene.params)
+            neg = OPERATOR_REGISTRY[gene.operator].build(gene.in_features, other, **gene.params)
+            layer = AdversarialWrapper(pos, neg, adv_lr_scale=gene.adv_lr_scale)
+        else:
+            # 原有构建逻辑...
+            layer = OPERATOR_REGISTRY[gene.operator].build(
+                gene.in_features, gene.out_features, **gene.params
+            )
         layers.append(layer)
         if gene.activation != "none":
             layers.append(ACTIVATION_REGISTRY[gene.activation]())
@@ -167,6 +179,7 @@ child.genome.pi_bandwidth = clamp(
 - 删除层：随机移除一层（仅在 depth > 1 时）
 - 调整宽度：改变某层的输出维度
 - 从算子库导入：用预设算子或归档算子替换
+- toggle_adversarial：随机选一层，翻转 adversarial 标志（结构变异后权重随机初始化）
 
 结构变异后权重随机初始化；数值变异后权重从母体复制+扰动。
 
@@ -240,6 +253,7 @@ L = 0.5 * ((observation - W(μ)) ** 2).sum()
 μ = (μ - α * μ_grad).detach()    # 梯度下降最小化 L
 ```
 注意：autograd 仅用于推理（计算 μ 梯度），不用于学习（W 更新仍是局部 Hebbian）。
+对抗层（AdversarialWrapper）始终使用 autograd fallback，因为 W 不是原始算子的直接实例。
 
 ### 4.3 多层生成模型的局部学习
 
@@ -263,6 +277,12 @@ Layer n 的激活更新: μₙ ← μₙ + α · (Wₙᵀ · εₙ - εₙ₊₁
 ```
 
 对非线性层（Conv, Attention），`Wₙᵀ · εₙ` 替换为对应算子的转置操作或 autograd fallback。
+
+**对抗层学习规则**（adversarial=True 时）：
+εₙ 分裂为 εₙ_pos（前 half_pos 维）和 εₙ_neg（后 half_neg 维）：
+ΔW⁺ = +lr · outer(εₙ_pos, μₙ)               # Hebbian
+ΔW⁻ = -lr · adv_lr_scale · outer(εₙ_neg, μₙ)  # anti-Hebbian
+推理阶段两路合作（标准 PC），学习阶段方向相反。
 
 **与 §10.1.1 层级推理的关系**：本节的分层 PC 公式同时用于推理和学习：
 - **推理阶段（Phase 2）**：Cell 之间的迭代由 System 协调（§10.1.1），Cell 内部的逐层 μₙ 迭代由 PCLayer 执行
@@ -866,7 +886,17 @@ class SystemConfig:
 路径 C: 冻结锁定（冻结时）
 ```
 
-所有参数经 PARAM_CONSTRAINTS 验证合法性。
+所有参数经 PARAM_CONSTRAINTS 验证合法性。PARAM_CONSTRAINTS 包含（部分）：
+```python
+PARAM_CONSTRAINTS = {
+    "lr": {"min": 1e-6, "max": 1.0},
+    "inference_steps": {"min": 1, "max": 50},
+    "inference_alpha": {"min": 1e-4, "max": 1.0},
+    "pi_bandwidth": {"min": 2, "max": 256},
+    "adv_lr_scale": {"min": 0.01, "max": 1.0},
+    # ... 其他参数
+}
+```
 
 ### 12.4 持久化
 
