@@ -48,6 +48,7 @@ class Cell:
         self.fm_balance: float = 0.0
         self.state = CellState.ACTIVE
         self._negative_fm_steps: int = 0
+        self._plateau_steps: int = 0
 
         # EXPAND 自适应 warmup — spec §5.1
         self._warmup_variances: list[float] = []

@@ -223,3 +223,46 @@ class TestMuChangeAndRecycle:
         root._negative_fm_steps = 100
         sys._structure_decisions()
         assert len(sys.cells) == 1  # 保留
+
+
+class TestAutoFreeze:
+    def test_freeze_after_convergence(self):
+        """收敛后 FM>=0 + 低方差持续 → 冻结"""
+        from src.cell import CellState
+        config = SystemConfig(device="cpu", expand_warmup_min=10)
+        sys = System(obs_dim=16, config=config)
+        root = sys.cells[0]
+
+        # 稳定信号，快速完成 warmup + 收敛 + 足够 plateau 步数
+        # warmup 需 ~30 步，plateau_patience 默认 50，共需 ~80+ 步
+        signal = torch.randn(16)
+        for t in range(150):
+            obs = ObservationFrame(raw=signal, timestamp=t)
+            sys.step(obs)
+
+        assert root.state == CellState.FROZEN, \
+            f"收敛后应冻结，当前 plateau={root._plateau_steps}, warmup={root._warmup_done}"
+
+    def test_no_freeze_during_learning(self):
+        """误差仍在变化时不冻结"""
+        from src.cell import CellState
+        config = SystemConfig(device="cpu", expand_warmup_min=10)
+        sys = System(obs_dim=16, config=config)
+
+        for t in range(100):
+            signal = torch.randn(16)  # 每步不同信号
+            obs = ObservationFrame(raw=signal, timestamp=t)
+            sys.step(obs)
+
+        assert sys.cells[0].state == CellState.ACTIVE
+
+    def test_frozen_cell_still_infers(self):
+        """冻结后继续 step 不崩溃"""
+        config = SystemConfig(device="cpu", expand_warmup_min=10)
+        sys = System(obs_dim=16, config=config)
+
+        signal = torch.randn(16)
+        for t in range(160):
+            obs = ObservationFrame(raw=signal, timestamp=t)
+            sys.step(obs)
+        # 不管是否冻结，不崩溃即可

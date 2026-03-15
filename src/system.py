@@ -161,6 +161,9 @@ class System:
         # === 淘汰（始终执行，不受 max_cells 限制）===
         self._recycle_decisions()
 
+        # === 冻结 ===
+        self._freeze_decisions()
+
         # === EXPAND（受 max_cells 限制）===
         if len(self.cells) >= self.config.max_cells:
             return
@@ -176,6 +179,40 @@ class System:
                         new_cells.append(child)
 
         self.cells.extend(new_cells)
+
+    def _freeze_decisions(self):
+        """自动冻结 — FM>=0 + 误差平台期 → 冻结"""
+        for cell in self.cells:
+            if cell.state != CellState.ACTIVE:
+                continue
+            if not cell._warmup_done:
+                continue
+            if len(cell.error_history) < 20:
+                continue
+
+            recent = list(cell.error_history)[-20:]
+            variance = torch.tensor(recent).var().item()
+            error_mean = sum(recent) / len(recent)
+
+            # 平台期检测：方差 < 误差均值 × freeze_ratio
+            threshold = error_mean * cell.genome.freeze_ratio
+            if threshold > 0 and variance < threshold:
+                cell._plateau_steps += 1
+            else:
+                cell._plateau_steps = 0
+
+            if cell._plateau_steps < cell.genome.plateau_patience:
+                continue
+
+            # FM 检查
+            param_count = sum(
+                p.numel() for layer in cell.pc_layers
+                for p in (layer.W.parameters() if hasattr(layer.W, 'parameters') else [])
+            )
+            fm = compute_fm(cell.error_history, param_count, cell.genome.inference_steps)
+            if fm >= 0:
+                cell.state = CellState.FROZEN
+                print(f"  [step={self.step_count}] FREEZE (FM={fm:.6f}, plateau={cell._plateau_steps})")
 
     def _recycle_decisions(self):
         """三维评价淘汰 — spec §6.4"""
