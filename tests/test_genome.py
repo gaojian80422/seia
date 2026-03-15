@@ -171,3 +171,50 @@ class TestMutation:
                 changed = True
                 break
         assert changed, "20 次结构变异均未产生可观测变化"
+
+    def test_numeric_mutation_adv_lr_scale(self):
+        """adv_lr_scale 在数值变异中被调整"""
+        parent = copy.deepcopy(SEED_GENOME)
+        parent.layers[0].adversarial = True
+        parent.layers[0].adv_lr_scale = 0.1
+        changed = False
+        for _ in range(50):
+            child = mutate_numeric(parent)
+            if child.layers[0].adv_lr_scale != parent.layers[0].adv_lr_scale:
+                changed = True
+                break
+        assert changed
+
+    def test_numeric_mutation_adv_lr_scale_clamped(self):
+        """adv_lr_scale 应在 [0.01, 1.0] 范围内"""
+        parent = copy.deepcopy(SEED_GENOME)
+        parent.layers[0].adversarial = True
+        parent.layers[0].adv_lr_scale = 0.5
+        for _ in range(100):
+            child = mutate_numeric(parent)
+            assert 0.01 <= child.layers[0].adv_lr_scale <= 1.0
+
+    def test_structure_mutation_toggle_adversarial(self):
+        """toggle_adversarial 应翻转 adversarial 标志"""
+        parent = copy.deepcopy(SEED_GENOME)
+        assert parent.layers[0].adversarial is False
+        toggled = False
+        for _ in range(50):
+            child = mutate_structure(parent, force=True)
+            if child.layers[0].adversarial is True:
+                toggled = True
+                break
+        assert toggled, "50 次结构变异未产生 toggle_adversarial"
+
+    def test_structure_mutation_toggle_back(self):
+        """adversarial=True 时可被 toggle 回 False"""
+        parent = copy.deepcopy(SEED_GENOME)
+        parent.layers[0].adversarial = True
+        parent.layers[0].adv_lr_scale = 0.2
+        toggled_back = False
+        for _ in range(50):
+            child = mutate_structure(parent, force=True)
+            if child.layers[0].adversarial is False:
+                toggled_back = True
+                break
+        assert toggled_back, "50 次结构变异未将 adversarial toggle 回 False"

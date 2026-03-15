@@ -118,6 +118,13 @@ def mutate_numeric(parent: Genome) -> Genome:
         "mutation_rate",
         parent.mutation_rate * (1 + random.gauss(0, 0.1)),
     )
+    # 对抗参数变异
+    for layer in child.layers:
+        if layer.adversarial:
+            layer.adv_lr_scale = clamp_param(
+                "adv_lr_scale",
+                layer.adv_lr_scale * (1 + random.gauss(0, mr)),
+            )
     return child
 
 
@@ -129,7 +136,7 @@ def mutate_structure(parent: Genome, force: bool = False,
         return child
     if available_operators is None:
         available_operators = list(OPERATOR_REGISTRY.keys())
-    action = random.choice(["replace", "add", "remove"])
+    action = random.choice(["replace", "add", "remove", "toggle_adversarial"])
     if action == "replace" and available_operators:
         idx = random.randrange(len(child.layers))
         new_op = random.choice(available_operators)
@@ -148,4 +155,13 @@ def mutate_structure(parent: Genome, force: bool = False,
     elif action == "remove" and len(child.layers) > 1:
         idx = random.randrange(len(child.layers))
         child.layers.pop(idx)
+    elif action == "toggle_adversarial":
+        idx = random.randrange(len(child.layers))
+        child.layers[idx].adversarial = not child.layers[idx].adversarial
+        if child.layers[idx].adversarial:
+            # False → True: 初始化 adv_lr_scale 带变异噪声
+            child.layers[idx].adv_lr_scale = clamp_param(
+                "adv_lr_scale",
+                0.1 * (1 + random.gauss(0, 0.1)),
+            )
     return child
