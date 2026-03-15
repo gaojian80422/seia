@@ -49,7 +49,6 @@ PROGRESS.md 是状态快照，不是 devlog 副本。
 - `PROGRESS.md` — 项目状态快照（/clear 后的恢复入口）
 - `docs/principles.md` — 总体原则手册（为什么）
 - `docs/spec.md` — 技术设计规格（是什么 & 怎么做）
-- `docs/doc-guide.md` — 文档架构指南
 - `devlog/stepN-findings.md` — 各 Step 的实验发现与调试结论
 - `devlog/methodology.md` — 方法论洞见汇总
 
