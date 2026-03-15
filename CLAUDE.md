@@ -18,7 +18,8 @@
 - 新会话先读 `PROGRESS.md`
 - 复杂任务使用 superpowers skills（brainstorming → writing-plans → executing-plans）
 - 重要发现立即写入 `devlog/stepN-findings.md`
-- Step 完成后更新 `PROGRESS.md` + 如有值得记录的方法论洞见，更新 `devlog/methodology.md`
+- Step 完成后更新 `PROGRESS.md` + 如有值得记录的方法论洞见，`devlog/methodology.md`
+- findings 文件超过 20 个时，确认洞见已进 methodology.md 后清理旧文件
 
 ## 问题管理
 
@@ -60,7 +61,7 @@ PROGRESS.md 是状态快照，不是 devlog 副本。
 ## 代码风格
 - 小而聚焦的模块，一个机制一个文件
 - 每个机制必须独立可测
-- 变量名与 spec 术语一致（如 `prediction`、`epsilon`、`fm_balance`、`genome`、`receptor`）
+- 变量名与 spec 术语一致
 
 ## 测试规则
 - 每个机制必须独立可测
