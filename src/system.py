@@ -1,7 +1,6 @@
+# src/system.py — 完整替换
 """系统运行循环 + 结构决策 — spec §10, §5"""
 from __future__ import annotations
-import copy
-from typing import Optional
 
 import torch
 
@@ -17,10 +16,12 @@ class System:
     """SEIA 系统 — 管理 Cell 集合的运行循环
 
     单步五阶段: 感受→推理→学习→元学习→结构决策 — spec §10.1
+    推理支持 Jacobi（同步）和 Autonomous（异步）双模式 — spec §10.1.1
     """
 
     def __init__(self, obs_dim: int, config: SystemConfig | None = None,
                  seed_genome=None):
+        import copy
         self.config = config or SystemConfig()
         self.obs_dim = obs_dim
         self.step_count = 0
@@ -30,27 +31,104 @@ class System:
         receptor = Receptor(offset=0, length=obs_dim, stride=1)
         seed = Cell(genome=genome, receptor=receptor)
         self.cells: list[Cell] = [seed]
-        self.links: list[Link] = []
+        self.link_endpoints: list[tuple[Link, Cell, Cell]] = []
 
     def step(self, obs: ObservationFrame):
         """单步五阶段 — spec §10.1"""
-        # Phase 1: 感受
-        for cell in self.cells:
-            if cell.receptor is not None:
-                cell.infer(obs)
+        # Phase 2: 推理（含 Phase 1 感受）— spec §10.1.1
+        if self.config.inference_mode == "jacobi":
+            self._infer_jacobi(obs)
+        else:
+            self._infer_autonomous(obs)
 
-        # Phase 2+3 合并: 推理已在 infer 中完成，学习
+        # Phase 3: 学习 — 所有 ACTIVE Cell + Link
         for cell in self.cells:
             if cell.state == CellState.ACTIVE:
                 cell.learn()
             cell.record_error()
+        for link, cell_a, cell_b in self.link_endpoints:
+            link.learn(cell_a.mu, cell_b.mu, lr=cell_a.genome.lr)
 
-        # Phase 4: 元学习（TODO: Task 12 MetaLearner 集成）
+        # Phase 4: 元学习（预留）
 
         # Phase 5: 结构决策
         self._structure_decisions()
 
         self.step_count += 1
+
+    def _infer_jacobi(self, obs: ObservationFrame):
+        """Jacobi 模式推理 — spec §10.1.1 模式 A
+
+        μ_old 快照保证顺序无关。
+        """
+        # Phase 1: 叶子 Cell 感受
+        for cell in self.cells:
+            if cell.receptor is not None:
+                cell._observation = cell.receptor.extract(obs)
+
+        for t in range(self.config.max_inference_steps):
+            # 快照所有 Cell 的最高层 μ
+            mu_old = {id(cell): cell.mu.clone() for cell in self.cells}
+
+            # Phase A: 协调者更新 observation + 所有 Cell 计算 ε
+            for cell in self.cells:
+                if cell.children:
+                    cell._observation = torch.cat([
+                        mu_old[id(c)][:c.genome.pi_bandwidth]
+                        for c in cell.children
+                    ])
+                cell.compute_all_epsilons()
+
+            # Phase B: 更新所有 μ
+            for cell in self.cells:
+                top_down = None
+                if cell.parent is not None:
+                    parent = cell.parent
+                    bw = cell.genome.pi_bandwidth
+                    offset = parent.child_offset(cell)
+                    top_down = torch.zeros(cell.genome.width)
+                    top_down[:bw] = parent.epsilon[offset:offset + bw]
+                # 恢复为快照值再更新（Jacobi 语义）
+                cell.mu = mu_old[id(cell)]
+                cell.update_all_mus(top_down=top_down)
+
+            # Phase C: Peer Link 交换
+            for link, cell_a, cell_b in self.link_endpoints:
+                bw = link.genome.bandwidth
+                mu_a_new, mu_b_new = link.exchange(
+                    mu_old[id(cell_a)], mu_old[id(cell_b)])
+                cell_a.mu[:bw] = mu_a_new[:bw]
+                cell_b.mu[:bw] = mu_b_new[:bw]
+
+            # 收敛判定
+            max_change = max(
+                (cell.mu - mu_old[id(cell)]).norm().item()
+                for cell in self.cells
+            )
+            if max_change < self.config.convergence_threshold:
+                break
+
+    def _infer_autonomous(self, obs: ObservationFrame):
+        """Autonomous 模式推理 — spec §10.1.1 模式 B
+
+        每个 Cell 独立运行完整推理循环，无全局同步。
+        """
+        for cell in self.cells:
+            if cell.receptor is not None:
+                cell.infer(obs, steps=cell.genome.inference_steps)
+            elif cell.children:
+                child_obs = torch.cat([
+                    c.public_mu() for c in cell.children
+                ])
+                cell.infer(observation=child_obs,
+                           steps=cell.genome.inference_steps)
+
+        # 推理后一次 peer 交换
+        for link, cell_a, cell_b in self.link_endpoints:
+            bw = link.genome.bandwidth
+            mu_a_new, mu_b_new = link.exchange(cell_a.mu, cell_b.mu)
+            cell_a.mu[:bw] = mu_a_new[:bw]
+            cell_b.mu[:bw] = mu_b_new[:bw]
 
     def _structure_decisions(self):
         """生长/冻结/淘汰决策 — spec §5"""
@@ -61,21 +139,53 @@ class System:
         for cell in self.cells:
             if cell.state != CellState.ACTIVE:
                 continue
-            if len(cell.error_history) < 50:
-                continue  # warmup
-
-            # 检查 EXPAND 条件: 收敛后 ε 方差高 — spec §5.1
-            recent = list(cell.error_history)[-20:]
-            if len(recent) >= 20:
-                variance = torch.tensor(recent).var().item()
-                mean_err = torch.tensor(recent).mean().item()
-                if variance > mean_err * 0.5 and cell.receptor is not None:
-                    if cell.receptor.length > 1:
-                        child = self._expand(cell)
-                        if child:
-                            new_cells.append(child)
+            if self._check_expand_adaptive(cell):
+                if cell.receptor is not None and cell.receptor.length > 1:
+                    child = self._expand(cell)
+                    if child:
+                        new_cells.append(child)
 
         self.cells.extend(new_cells)
+
+    def _check_expand_adaptive(self, cell: Cell) -> bool:
+        """自适应 EXPAND 阈值检查 — spec §5.1
+
+        Warmup 期收集方差样本，建立基线后用 Z·σ 判定。
+        """
+        if len(cell.error_history) < 20:
+            return False
+
+        recent = list(cell.error_history)[-20:]
+        variance = torch.tensor(recent).var().item()
+
+        if not cell._warmup_done:
+            cell._warmup_variances.append(variance)
+            n = len(cell._warmup_variances)
+            if n >= self.config.expand_warmup_min:
+                cv_window = min(n, 10)  # 最多取 10 个样本
+                recent_vars = cell._warmup_variances[-cv_window:]
+                mean_v = sum(recent_vars) / len(recent_vars)
+                if mean_v < 1e-6:
+                    # Fallback: 数据极简单
+                    cell._warmup_done = True
+                else:
+                    std_v = (sum((v - mean_v) ** 2
+                                for v in recent_vars) / len(recent_vars)) ** 0.5
+                    cv = std_v / mean_v if mean_v > 0 else float('inf')
+                    if cv < 0.2:
+                        cell._warmup_done = True
+                if cell._warmup_done:
+                    all_vars = cell._warmup_variances
+                    cell._baseline_mean = sum(all_vars) / len(all_vars)
+                    cell._baseline_std = (sum(
+                        (v - cell._baseline_mean) ** 2
+                        for v in all_vars) / len(all_vars)) ** 0.5
+            return False
+
+        # Warmup 完成 — 检查阈值
+        threshold = (cell._baseline_mean +
+                     self.config.expand_z_threshold * cell._baseline_std)
+        return variance > threshold
 
     def _expand(self, cell: Cell) -> Cell | None:
         """EXPAND 分裂 — spec §5.1, §5.6"""
@@ -83,8 +193,7 @@ class System:
             return None
         mother_receptor, child_receptor = cell.receptor.split()
         cell.receptor = mother_receptor
-        # 重建母体 W
-        cell.W = cell._rebuild_W()
+        cell.pc_layers = cell._rebuild_pc_layers()
 
         child_genome = mutate_numeric(cell.genome)
         child = Cell(genome=child_genome, receptor=child_receptor)
@@ -94,11 +203,11 @@ class System:
         link = Link(LinkGenome(bandwidth=bw))
         cell.peers.append(link)
         child.peers.append(link)
-        self.links.append(link)
+        self.link_endpoints.append((link, cell, child))
 
         return child
 
     def predict(self) -> torch.Tensor:
-        """获取 root Cell 的当前预测重建（单 Cell 场景）"""
+        """获取 root Cell 的当前预测重建"""
         root = self.cells[0]
-        return root.W(root.mu)
+        return root.predict()

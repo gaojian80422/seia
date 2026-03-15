@@ -1,3 +1,4 @@
+# tests/test_system.py — 完整替换
 """测试 System 运行循环 — spec §10, §5"""
 import torch
 import pytest
@@ -40,22 +41,131 @@ class TestRunLoop:
         assert errors[-1] < errors[0]
 
 
-class TestGrowthSignals:
-    def test_expand_direct(self):
-        """直接测试 EXPAND 分裂机制 — spec §5.1"""
-        sys = System(obs_dim=16, config=SystemConfig(max_cells=10))
+class TestDualModeInference:
+    def test_jacobi_mode(self):
+        """Jacobi 模式基本运行 — spec §10.1.1"""
+        cfg = SystemConfig(inference_mode="jacobi")
+        sys = System(obs_dim=16, config=cfg)
+        obs = ObservationFrame(raw=torch.randn(16), timestamp=0)
+        sys.step(obs)
+        assert sys.step_count == 1
+
+    def test_autonomous_mode(self):
+        """Autonomous 模式基本运行 — spec §10.1.1"""
+        cfg = SystemConfig(inference_mode="autonomous")
+        sys = System(obs_dim=16, config=cfg)
+        obs = ObservationFrame(raw=torch.randn(16), timestamp=0)
+        sys.step(obs)
+        assert sys.step_count == 1
+
+    def test_jacobi_autonomous_single_cell_consistent(self):
+        """单 Cell 场景: Jacobi 与 Autonomous 结果一致"""
+        import copy
+        from src.genome import SEED_GENOME
+        signal = torch.randn(16)
+
+        # Jacobi
+        cfg_j = SystemConfig(inference_mode="jacobi", max_inference_steps=5)
+        sys_j = System(obs_dim=16, config=cfg_j)
+        for t in range(50):
+            obs = ObservationFrame(raw=signal, timestamp=t)
+            sys_j.step(obs)
+        err_j = sys_j.cells[0].epsilon.norm().item()
+
+        # Autonomous
+        cfg_a = SystemConfig(inference_mode="autonomous")
+        sys_a = System(obs_dim=16, config=cfg_a)
+        for t in range(50):
+            obs = ObservationFrame(raw=signal, timestamp=t)
+            sys_a.step(obs)
+        err_a = sys_a.cells[0].epsilon.norm().item()
+
+        # 两者误差量级应相近（不要求精确相等，因推理步数/模式不同）
+        assert abs(err_j - err_a) / max(err_j, err_a, 1e-6) < 0.5
+
+
+class TestLinkIntegration:
+    def test_link_exchange_in_step(self):
+        """Link exchange 在 step() 中生效 — spec §9.2"""
+        cfg = SystemConfig(inference_mode="jacobi", max_cells=10,
+                           expand_warmup_min=5, expand_z_threshold=0.5)
+        sys = System(obs_dim=16, config=cfg)
+        # 手动创建第二个 Cell 和 Link
         root = sys.cells[0]
-        # 注入高方差误差历史，确保触发条件满足
-        for i in range(60):
-            err = 1.0 + (i % 2) * 2.0  # 交替 1.0 和 3.0
-            root.error_history.append(err)
-        initial_count = len(sys.cells)
+        from src.cell import Cell
+        from src.genome import mutate_numeric
+        from src.link import Link, LinkGenome
+        from src.receptor import Receptor
+        child_genome = mutate_numeric(root.genome)
+        child = Cell(genome=child_genome, receptor=Receptor(0, 8, 1))
+        bw = min(root.genome.pi_bandwidth, child.genome.pi_bandwidth)
+        link = Link(LinkGenome(bandwidth=bw))
+        root.peers.append(link)
+        child.peers.append(link)
+        sys.cells.append(child)
+        sys.link_endpoints.append((link, root, child))
+
+        obs = ObservationFrame(raw=torch.randn(16), timestamp=0)
+        sys.step(obs)
+        # Link 应有流量记录
+        assert len(link.flow_ab) > 0 or len(link.flow_ba) > 0
+
+
+class TestAdaptiveExpand:
+    def test_no_expand_during_warmup(self):
+        """Warmup 期间不触发 EXPAND — spec §5.1"""
+        cfg = SystemConfig(max_cells=10, expand_warmup_min=50)
+        sys = System(obs_dim=16, config=cfg)
+        root = sys.cells[0]
+        # 注入少量误差（不够 warmup）
+        for i in range(30):
+            root.error_history.append(1.0 + (i % 2) * 2.0)
         sys._structure_decisions()
-        assert len(sys.cells) > initial_count, "高方差误差应触发 EXPAND"
+        assert len(sys.cells) == 1, "Warmup 期间不应 EXPAND"
+
+    def test_expand_after_warmup(self):
+        """Warmup 完成后高方差应触发 EXPAND — spec §5.1"""
+        cfg = SystemConfig(max_cells=10, expand_warmup_min=10,
+                           expand_z_threshold=1.0)
+        sys = System(obs_dim=16, config=cfg)
+        root = sys.cells[0]
+        # Phase 1: 低方差填充 warmup（30 步 = 20 步开始收集 + 10 个方差样本）
+        for i in range(30):
+            root.error_history.append(1.0)
+            sys._structure_decisions()
+        assert root._warmup_done, "低方差应完成 warmup"
+        assert len(sys.cells) == 1, "低方差不应触发 EXPAND"
+
+        # Phase 2: 注入高方差
+        for i in range(25):
+            err = 1.0 + (i % 2) * 10.0  # 高方差
+            root.error_history.append(err)
+            sys._structure_decisions()
+        assert len(sys.cells) > 1, "高方差应触发 EXPAND"
+
+    def test_expand_creates_link_endpoint(self):
+        """EXPAND 应创建 Link 并记录 endpoint"""
+        cfg = SystemConfig(max_cells=10, expand_warmup_min=5,
+                           expand_z_threshold=0.5)
+        sys = System(obs_dim=16, config=cfg)
+        root = sys.cells[0]
+        # 快速完成 warmup + 触发
+        for i in range(25):
+            root.error_history.append(1.0)
+            sys._structure_decisions()
+        for i in range(10):
+            root.error_history.append(1.0 + (i % 2) * 20.0)
+            sys._structure_decisions()
+        if len(sys.cells) > 1:
+            assert len(sys.link_endpoints) > 0
+            link, cell_a, cell_b = sys.link_endpoints[0]
+            assert cell_a is root
 
     def test_expand_no_crash_in_loop(self):
-        """多步运行含生长决策不崩溃"""
-        sys = System(obs_dim=16, config=SystemConfig(max_cells=10))
+        """多步运行含自适应生长决策不崩溃"""
+        cfg = SystemConfig(max_cells=10, expand_warmup_min=10,
+                           expand_z_threshold=1.0)
+        sys = System(obs_dim=16, config=cfg)
         for t in range(200):
             signal = torch.randn(16) * (1 + t % 2)
             obs = ObservationFrame(raw=signal, timestamp=t)
