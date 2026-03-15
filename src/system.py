@@ -358,19 +358,84 @@ class System:
         return variance > threshold
 
     def _expand(self, cell: Cell) -> Cell | None:
-        """EXPAND 分裂 — spec §5.1, §5.6"""
+        """EXPAND 分裂 — spec §5.1, §5.6
+
+        母体 rebuild 后尽可能恢复旧权重，子代继承母体权重并加小扰动，
+        避免从零学习。详见 spec §3.4 权重继承机制。
+        """
         if cell.receptor is None or cell.receptor.length <= 1:
             return None
         if cell.receptor.length < 2 * self.min_receptor_length:
             return None  # 分裂后子代 receptor 太小
+
+        # 1. 保存母体旧权重（rebuild 之前）
+        old_weights = []
+        old_biases = []
+        for layer in cell.pc_layers:
+            old_weights.append(layer.W.weight.data.clone())
+            # bias 可能不存在（Linear 默认有 bias，但以防万一）
+            if hasattr(layer.W, 'bias') and layer.W.bias is not None:
+                old_biases.append(layer.W.bias.data.clone())
+            else:
+                old_biases.append(None)
+
+        # 2. 分裂 receptor，母体 rebuild（现有逻辑）
         mother_receptor, child_receptor = cell.receptor.split()
         cell.receptor = mother_receptor
         cell.pc_layers = cell._rebuild_pc_layers()
 
+        # 3. 恢复母体权重：按重叠区域复制
+        n_layers = len(cell.pc_layers)
+        for i, layer in enumerate(cell.pc_layers):
+            old_w = old_weights[i]
+            new_w = layer.W.weight.data
+            # 按实际维度重叠区域复制（out 和 in 方向均取 min）
+            out_overlap = min(new_w.shape[0], old_w.shape[0])
+            in_overlap = min(new_w.shape[1], old_w.shape[1])
+            with torch.no_grad():
+                new_w[:out_overlap, :in_overlap].copy_(
+                    old_w[:out_overlap, :in_overlap]
+                )
+            # 恢复 bias（若有）
+            old_b = old_biases[i]
+            if old_b is not None and hasattr(layer.W, 'bias') and layer.W.bias is not None:
+                b_overlap = min(layer.W.bias.data.shape[0], old_b.shape[0])
+                with torch.no_grad():
+                    layer.W.bias.data[:b_overlap].copy_(old_b[:b_overlap])
+
+        # 4. 创建子代 Cell
         child_genome = mutate_numeric(cell.genome)
         child = Cell(genome=child_genome, receptor=child_receptor, device=self.device)
 
-        # 建立 peer Link
+        # 5. 子代继承母体权重 + 小扰动（避免子代从零学习）
+        for i, (m_layer, c_layer) in enumerate(zip(cell.pc_layers, child.pc_layers)):
+            m_w = m_layer.W.weight.data
+            c_w = c_layer.W.weight.data
+            out_overlap = min(c_w.shape[0], m_w.shape[0])
+            in_overlap = min(c_w.shape[1], m_w.shape[1])
+            with torch.no_grad():
+                overlap_region = m_w[:out_overlap, :in_overlap]
+                # 拷贝母体权重到子代重叠区域
+                c_w[:out_overlap, :in_overlap].copy_(overlap_region)
+                # 叠加小扰动：幅度 = mutation_rate × 权重绝对值（至少 1e-6）
+                noise = torch.randn_like(overlap_region)
+                c_w[:out_overlap, :in_overlap].add_(
+                    noise * cell.genome.mutation_rate * overlap_region.abs().clamp(min=1e-6)
+                )
+            # 继承 bias（若有）
+            if (hasattr(m_layer.W, 'bias') and m_layer.W.bias is not None
+                    and hasattr(c_layer.W, 'bias') and c_layer.W.bias is not None):
+                m_b = m_layer.W.bias.data
+                c_b = c_layer.W.bias.data
+                b_overlap = min(c_b.shape[0], m_b.shape[0])
+                with torch.no_grad():
+                    c_b[:b_overlap].copy_(m_b[:b_overlap])
+                    noise_b = torch.randn_like(m_b[:b_overlap])
+                    c_b[:b_overlap].add_(
+                        noise_b * cell.genome.mutation_rate * m_b[:b_overlap].abs().clamp(min=1e-6)
+                    )
+
+        # 6. 建立 peer Link
         bw = min(cell.genome.pi_bandwidth, child.genome.pi_bandwidth)
         link = Link(LinkGenome(bandwidth=bw), device=self.device)
         cell.peers.append(link)

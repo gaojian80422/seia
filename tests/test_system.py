@@ -435,3 +435,70 @@ class TestThreePhaseRecycle:
         system._recycle_decisions()
         # 漂移警报未达到 freeze_patience，应保持 FROZEN
         assert cell.state == CellState.FROZEN
+
+
+class TestExpandWeightInheritance:
+    """EXPAND 权重继承 — spec §3.4, §5.6"""
+
+    def test_expand_mother_preserves_weights(self):
+        """EXPAND 后母体保留可复制的权重"""
+        sys = System(obs_dim=32)
+        cell = sys.cells[0]
+        obs = ObservationFrame(torch.randn(32), 0)
+        for _ in range(10):
+            sys.step(obs)
+        # 记录学习后的权重总量
+        old_w_sum = sum(
+            layer.W.weight.data.abs().sum().item() for layer in cell.pc_layers
+        )
+        # 触发 EXPAND
+        child = sys._expand(cell)
+        assert child is not None
+        # 母体权重不应该是纯随机重初始化（与旧权重有关联）
+        new_w_sum = sum(
+            layer.W.weight.data.abs().sum().item() for layer in cell.pc_layers
+        )
+        # 若随机重初始化，权重和差异可能很大；继承的话应相近（差异 < 50%）
+        assert abs(new_w_sum - old_w_sum) / max(old_w_sum, 1e-6) < 0.5
+
+    def test_expand_child_inherits_weights(self):
+        """EXPAND 子代继承母体权重（有小扰动，但正相关）"""
+        sys = System(obs_dim=32)
+        cell = sys.cells[0]
+        obs = ObservationFrame(torch.randn(32), 0)
+        for _ in range(10):
+            sys.step(obs)
+        child = sys._expand(cell)
+        assert child is not None
+        # 子代与母体权重不完全相同（有扰动），但应正相关
+        for m_layer, c_layer in zip(cell.pc_layers, child.pc_layers):
+            m_flat = m_layer.W.weight.data.flatten()
+            c_flat = c_layer.W.weight.data.flatten()
+            min_len = min(len(m_flat), len(c_flat))
+            if min_len > 1:
+                corr = torch.corrcoef(
+                    torch.stack([m_flat[:min_len], c_flat[:min_len]])
+                )[0, 1]
+                assert corr > 0.3, f"子代与母体权重相关性不足: corr={corr:.4f}"
+
+    def test_expand_weight_copy_not_identical(self):
+        """子代权重有扰动，不与母体完全相同"""
+        sys = System(obs_dim=32)
+        cell = sys.cells[0]
+        obs = ObservationFrame(torch.randn(32), 0)
+        for _ in range(10):
+            sys.step(obs)
+        child = sys._expand(cell)
+        assert child is not None
+        # 至少有一层权重不完全相同（扰动确实发生）
+        has_diff = False
+        for m_layer, c_layer in zip(cell.pc_layers, child.pc_layers):
+            m_flat = m_layer.W.weight.data.flatten()
+            c_flat = c_layer.W.weight.data.flatten()
+            min_len = min(len(m_flat), len(c_flat))
+            if min_len > 0:
+                diff = (m_flat[:min_len] - c_flat[:min_len]).abs().max().item()
+                if diff > 1e-8:
+                    has_diff = True
+                    break
+        assert has_diff, "子代权重应与母体不完全相同（扰动）"
