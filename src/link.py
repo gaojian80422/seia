@@ -77,3 +77,21 @@ class Link:
             mu_b_new[:bw] = mu_b_pub + coupling * eps_ab
 
         return mu_a_new, mu_b_new
+
+    def learn(self, mu_a: torch.Tensor, mu_b: torch.Tensor,
+              lr: float = 0.001):
+        """仅更新预测权重，不修改 μ — Phase 3 学习阶段
+
+        与 exchange_and_learn 的区别: 不修改 mu，仅更新 W_ab/W_ba。
+        System.step() Phase 2C 调用 exchange()，Phase 3 调用 learn()。
+        """
+        bw = self.genome.bandwidth
+        mu_a_pub = mu_a[:bw]
+        mu_b_pub = mu_b[:bw]
+        with torch.no_grad():
+            pred_ab = self.W_ab(mu_a_pub)
+            pred_ba = self.W_ba(mu_b_pub)
+            eps_ab = mu_b_pub - pred_ab
+            eps_ba = mu_a_pub - pred_ba
+            self.W_ab.weight.data += lr * torch.outer(eps_ab, mu_a_pub)
+            self.W_ba.weight.data += lr * torch.outer(eps_ba, mu_b_pub)

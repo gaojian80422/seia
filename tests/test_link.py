@@ -51,3 +51,33 @@ class TestLinkLearning:
         w_before = link.W_ab.weight.data.clone()
         link.exchange_and_learn(mu_a, mu_b, lr=0.01)
         assert not torch.allclose(w_before, link.W_ab.weight.data)
+
+    def test_learn_updates_weights(self):
+        """learn() 仅更新权重不修改 μ — spec §9.2"""
+        link = Link(LinkGenome(bandwidth=8, coupling=0.1))
+        mu_a = torch.randn(32)
+        mu_b = torch.randn(32)
+        mu_a_orig = mu_a.clone()
+        mu_b_orig = mu_b.clone()
+        w_before = link.W_ab.weight.data.clone()
+        link.learn(mu_a, mu_b, lr=0.01)
+        # 权重应变化
+        assert not torch.allclose(w_before, link.W_ab.weight.data)
+        # μ 不应变化（learn 不修改 μ）
+        assert torch.allclose(mu_a, mu_a_orig)
+        assert torch.allclose(mu_b, mu_b_orig)
+
+    def test_learn_no_autograd(self):
+        """learn() 不使用 autograd 且确实更新权重"""
+        link = Link(LinkGenome(bandwidth=8))
+        mu_a = torch.randn(32)
+        mu_b = torch.randn(32)
+        w_before = link.W_ab.weight.data.clone()
+        prev = torch.is_grad_enabled()
+        torch.set_grad_enabled(False)
+        try:
+            link.learn(mu_a, mu_b)
+        finally:
+            torch.set_grad_enabled(prev)
+        # 权重应已更新
+        assert not torch.allclose(w_before, link.W_ab.weight.data)
