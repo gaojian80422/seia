@@ -1,0 +1,71 @@
+# src/pc_layer.py
+"""分层预测编码单元 — spec §4.3"""
+from __future__ import annotations
+import torch
+import torch.nn as nn
+from src.operators import OPERATOR_REGISTRY
+
+
+class PCLayer:
+    """单层预测编码单元 — spec §4.3
+
+    持有: W (权重), μ (激活), ε (局部误差)
+    生成方向: 高层→低层, W 从 μ 预测 mu_below
+
+    索引约定: Cell.pc_layers[0] = 最高层 (mu = Cell.mu)，
+    pc_layers[-1] = 最底层 (epsilon = 观测级误差)。
+    注意这与 spec 编号相反（spec layer 1 = 最靠近观测）。
+    """
+
+    def __init__(self, W: nn.Module, activation_fn: nn.Module | None,
+                 in_features: int, out_features: int, operator_name: str):
+        self.W = W
+        self.activation_fn = activation_fn
+        self.in_features = in_features
+        self.out_features = out_features
+        self.operator_name = operator_name
+        self.mu = torch.zeros(in_features)
+        self.epsilon = torch.zeros(out_features)
+        self._mu_below: torch.Tensor | None = None
+
+    def predict(self) -> torch.Tensor:
+        """生成预测: activation(W(μ))"""
+        out = self.W(self.mu)
+        if self.activation_fn is not None:
+            out = self.activation_fn(out)
+        return out
+
+    def compute_epsilon(self, mu_below: torch.Tensor):
+        """计算局部误差 ε = mu_below - predict()"""
+        self._mu_below = mu_below
+        self.epsilon = mu_below - self.predict()
+
+    def inference_grad(self, epsilon_above: torch.Tensor | None = None) -> torch.Tensor:
+        """推理梯度: Wᵀε - ε_above — spec §4.3
+
+        前置条件: 必须先调用 compute_epsilon()
+        无激活 + 已注册算子 → 解析梯度（spec §4.2a）
+        其他 → autograd fallback（spec §4.2b）
+        """
+        if self.activation_fn is None and self.operator_name in OPERATOR_REGISTRY:
+            entry = OPERATOR_REGISTRY[self.operator_name]
+            bottom_up = entry.inference_grad(self.W, self.mu, self.epsilon)
+        else:
+            mu_req = self.mu.detach().requires_grad_(True)
+            pred = self.W(mu_req)
+            if self.activation_fn is not None:
+                pred = self.activation_fn(pred)
+            L = 0.5 * ((self._mu_below - pred) ** 2).sum()
+            grad = torch.autograd.grad(L, mu_req)[0]
+            bottom_up = -grad
+
+        if epsilon_above is None:
+            return bottom_up
+        return bottom_up - epsilon_above
+
+    def learn(self, lr: float):
+        """Hebbian 权重更新: ΔW = lr · ε · μᵀ — spec §4.3"""
+        if isinstance(self.W, nn.Linear):
+            with torch.no_grad():
+                self.W.weight.data += lr * torch.outer(self.epsilon, self.mu)
+        # 非 Linear 算子后续通过 OPERATOR_REGISTRY 扩展学习方法
