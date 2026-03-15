@@ -162,3 +162,65 @@ class TestPIBandwidth:
         pub = simple_cell.public_mu()
         assert pub.shape == (8,)
         assert torch.allclose(pub, simple_cell.mu[:8])
+
+
+class TestCellAdversarial:
+    def test_cell_with_adversarial_genome(self):
+        """对抗 genome 的 Cell 可正常推理+学习"""
+        from src.adversarial import AdversarialWrapper
+        genome = Genome(
+            layers=[LayerGene("linear", out_features=16, activation="tanh",
+                              adversarial=True, adv_lr_scale=0.1)],
+            width=8, pi_bandwidth=4,
+        )
+        receptor = Receptor(offset=0, length=16, stride=1)
+        cell = Cell(genome=genome, receptor=receptor)
+        assert isinstance(cell.pc_layers[0].W, AdversarialWrapper)
+        # 推理
+        obs = ObservationFrame(raw=torch.randn(16), timestamp=0)
+        cell.infer(obs=obs)
+        assert cell.epsilon.shape == (16,)
+        # 学习（不应抛异常）
+        cell.learn()
+
+    def test_adversarial_cell_error_decreases(self):
+        """对抗 Cell 多次推理+学习后误差应下降"""
+        genome = Genome(
+            layers=[LayerGene("linear", out_features=16, activation="tanh",
+                              adversarial=True, adv_lr_scale=0.1)],
+            width=8, pi_bandwidth=4, lr=0.01,
+        )
+        receptor = Receptor(offset=0, length=16, stride=1)
+        cell = Cell(genome=genome, receptor=receptor)
+        obs = ObservationFrame(raw=torch.randn(16), timestamp=0)
+        # 首次
+        cell.infer(obs=obs)
+        first_error = cell.epsilon.norm().item()
+        # 训练 50 步
+        for _ in range(50):
+            cell.infer(obs=obs)
+            cell.learn()
+        cell.infer(obs=obs)
+        final_error = cell.epsilon.norm().item()
+        assert final_error < first_error
+
+    def test_adversarial_frozen_cell(self):
+        """冻结的对抗 Cell: 推理正常，学习跳过"""
+        from src.cell import CellState
+        genome = Genome(
+            layers=[LayerGene("linear", out_features=16, activation="tanh",
+                              adversarial=True, adv_lr_scale=0.1)],
+            width=8, pi_bandwidth=4,
+        )
+        receptor = Receptor(offset=0, length=16, stride=1)
+        cell = Cell(genome=genome, receptor=receptor)
+        obs = ObservationFrame(raw=torch.randn(16), timestamp=0)
+        cell.infer(obs=obs)
+        cell.state = CellState.FROZEN
+        # 推理仍正常
+        cell.infer(obs=obs)
+        assert cell.epsilon.shape == (16,)
+        # 学习跳过: 权重不变
+        w_before = cell.pc_layers[0].W.W_pos.weight.data.clone()
+        cell.learn()
+        assert torch.allclose(cell.pc_layers[0].W.W_pos.weight.data, w_before)
