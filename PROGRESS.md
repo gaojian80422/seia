@@ -7,10 +7,13 @@
 三项基础设施改进完成：CUDA device 全链路传播、EXPAND 感受器下限保护（自适应 `max(obs_dim//16, 4)`）、SI/AP 计算 + 淘汰决策集成。
 
 ## 下一步
-- Phase 2: depth_sweep(64) — 多层 PC 实验（CUDA 加速）
-- Phase 3: expand_sweep — EXPAND 生长（已修复过度分裂）
-- Phase 4: adversarial_sweep — 对抗双路径
-- width=128/256 重测（验证 EXPAND 修复效果）
+- **Step 34**：自演化验证（ShiftSequence → Rule110），自动冻结 + 环境切换 + 阶段化实验
+
+## 自演化验证路线图
+1. ShiftSequence → Rule110（当前，最小验证）
+2. GameOfLife → HeatDiffusion（2D 跨模态适应）
+3. ReactionDiffusion（高复杂度）
+4. MNIST / CIFAR（分类任务端到端）
 
 ## 待解决问题（按优先级）
 
