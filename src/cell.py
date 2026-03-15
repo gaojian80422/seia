@@ -169,6 +169,15 @@ class Cell:
         err = self.epsilon.norm().item()
         self.error_history.append(err)
 
+    def _rebuild_W(self):
+        """当 receptor 变化后重建 W — spec §5.6
+
+        注意: 当前重新初始化权重。后续可实现部分权重复制
+        （spec §3.2）以保留母体已学知识。
+        """
+        obs_dim = self.receptor.output_dim if self.receptor else self.genome.width
+        return build_generative_model(self.genome, obs_dim)
+
     def child_offset(self, child: Cell) -> int:
         """child 在本 Cell observation 拼接中的起始偏移 — spec §10.1.1"""
         offset = 0
