@@ -263,21 +263,20 @@ def learn(self, lr: float):
 
 ```
 False → True:
-  - 将 W 按输出维度（out_features / out_channels）拆分:
-    W⁺ = W 的前半部分, W⁻ = W 的后半部分
-  - W⁻ 加 spectral norm
+  - 翻转 adversarial 标志
   - adv_lr_scale 初始化为 0.1 + 变异噪声
-  - 拆分维度规则:
-    Linear: weight 形状 (out, in) → 按 dim=0 拆分
-    Conv: weight 形状 (out_ch, in_ch, ...) → 按 dim=0 拆分
-    其他算子: 统一按输出维度拆分
+  - 权重随机初始化（与所有结构变异一致 — spec §3.4）
 
 True → False:
-  - 从 W⁻ 获取原始权重: 使用 weight_orig（spectral_norm 下的真实权重）
-  - 拼接: W = cat[W⁺.weight, W⁻.weight_orig], 沿输出维度 dim=0
-  - 移除 spectral norm
+  - 翻转 adversarial 标志
   - adv_lr_scale 保留但不生效
+  - 权重随机初始化（同上）
 ```
+
+> **权重迁移（未来优化）**：当前遵循 spec §3.4 "结构变异后权重随机初始化"。
+> 未来可优化为保留权重：False→True 时按 dim=0 拆分旧权重到 W⁺/W⁻，
+> True→False 时用 weight_orig 拼接回单层。此优化需在分裂流程中实现，
+> 不影响当前设计的正确性。
 
 ### 数值变异
 
