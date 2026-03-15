@@ -48,7 +48,8 @@ SEED_GENOME = Genome(
 )
 
 
-def build_generative_model(genome: Genome, obs_dim: int) -> list:
+def build_generative_model(genome: Genome, obs_dim: int,
+                           device: 'torch.device | None' = None) -> list:
     """基因组 → PCLayer 列表（确定性映射）— spec §3.3"""
     import copy
     from src.pc_layer import PCLayer
@@ -89,6 +90,7 @@ def build_generative_model(genome: Genome, obs_dim: int) -> list:
             in_features=gene.in_features,
             out_features=gene.out_features,
             operator_name=gene.operator,
+            device=device,
         ))
     return pc_layers
 
