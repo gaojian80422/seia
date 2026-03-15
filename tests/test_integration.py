@@ -1,3 +1,4 @@
+# tests/test_integration.py — 完整替换
 """Phase A 集成测试: 单 Cell PC 循环端到端验证"""
 import torch
 import pytest
@@ -11,10 +12,10 @@ import copy
 class TestSingleCellPCCycle:
     def test_learn_constant_signal(self):
         """单 Cell 学习恒定信号: 误差应收敛到零附近"""
-        # activation=none 使输出无界，能精确拟合任意信号 — spec §4.2a 解析梯度路径
         genome = Genome(
             layers=[LayerGene("linear", out_features=16, activation="none")],
-            width=32, pi_bandwidth=8, lr=0.01, inference_steps=10, inference_alpha=0.1,
+            width=32, pi_bandwidth=8, lr=0.01, inference_steps=10,
+            inference_alpha=0.1,
         )
         cell = Cell(genome=genome, receptor=Receptor(0, 16, 1))
         signal = torch.randn(16)
@@ -22,29 +23,27 @@ class TestSingleCellPCCycle:
 
         errors = []
         for step in range(200):
-            cell.mu.zero_()
+            cell.mu = torch.zeros(32)
             cell.infer(obs)
             cell.record_error()
             cell.learn()
             errors.append(cell.epsilon.norm().item())
 
-        # 误差应显著下降
         assert errors[-1] < errors[0] * 0.1
 
     def test_pc_inference_converges(self):
         """推理迭代应收敛（μ 变化量递减）"""
         genome = copy.deepcopy(SEED_GENOME)
-        genome.inference_steps = 1  # 手动控制
+        genome.inference_steps = 1
         cell = Cell(genome=genome, receptor=Receptor(0, 16, 1))
         obs = ObservationFrame(raw=torch.randn(16), timestamp=0)
 
-        cell.mu.zero_()
+        cell.mu = torch.zeros(32)
         changes = []
         for _ in range(30):
             mu_old = cell.mu.clone()
             cell.infer(obs, steps=1)
             changes.append((cell.mu - mu_old).norm().item())
-        # 变化量应递减
         assert changes[-1] < changes[0]
 
     def test_multi_layer_cell(self):
@@ -63,7 +62,7 @@ class TestSingleCellPCCycle:
 
         errors = []
         for _ in range(300):
-            cell.mu.zero_()
+            cell.mu = torch.zeros(32)
             cell.infer(obs)
             cell.learn()
             errors.append(cell.epsilon.norm().item())
@@ -78,4 +77,3 @@ class TestSingleCellPCCycle:
         obs = ObservationFrame(raw=torch.randn(16), timestamp=0)
         cell.infer(obs)
         cell.learn()
-        # 不抛异常即通过

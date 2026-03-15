@@ -9,6 +9,7 @@ from src.evaluation import compute_fm, compute_energy
 from src.system import System
 from src.library import OperatorLibrary
 from src.meta import MetaLearner, MetaSignals
+from src.pc_layer import PCLayer
 
 # 确保算子注册
 import src.operators.linear  # noqa: F401
@@ -25,4 +26,5 @@ __all__ = [
     "System",
     "OperatorLibrary",
     "MetaLearner", "MetaSignals",
+    "PCLayer",
 ]

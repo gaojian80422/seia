@@ -1,3 +1,4 @@
+# experiments/step30_v2_mnist.py — 完整替换
 """Step 30: SEIA v2 MNIST 端到端验证
 
 成功标准:
@@ -20,14 +21,16 @@ from src.receptor import ObservationFrame
 
 def run_experiment():
     config = SystemConfig(
-        meta_enabled=False,  # 先不开元学习
+        meta_enabled=False,
         max_cells=50,
+        inference_mode="jacobi",
+        expand_warmup_min=30,
+        expand_z_threshold=2.0,
     )
     obs_dim = 794  # 784 pixels + 10 one-hot
 
     system = System(obs_dim=obs_dim, config=config)
 
-    # 训练数据: input_semantic_dropout=1.0 表示输入帧语义区域掩码
     gen = MNISTGenerator(
         perception_width=784,
         semantic_width=10,
@@ -37,7 +40,7 @@ def run_experiment():
         input_semantic_dropout=1.0,
     )
 
-    # 训练: 使用 target_frame（含完整标签）作为 observation
+    # 训练
     print("=== 训练 ===")
     for epoch in range(5):
         correct = 0
@@ -47,9 +50,8 @@ def run_experiment():
             obs = ObservationFrame(raw=target_frame, timestamp=epoch * 1000 + i)
             system.step(obs)
 
-            # 检查重建预测
             root = system.cells[0]
-            pred = root.W(root.mu)
+            pred = root.predict()
             pred_label = pred[-10:].argmax().item()
             true_label = target_frame[-10:].argmax().item()
             if pred_label == true_label:
@@ -59,8 +61,7 @@ def run_experiment():
         acc = correct / total * 100
         print(f"Epoch {epoch}: acc={acc:.1f}%, cells={len(system.cells)}")
 
-    # 测试: 使用 input_frame（语义区域已掩码为零）
-    # 系统通过推理填补标签区域
+    # 测试
     print("\n=== 测试 ===")
     test_gen = MNISTGenerator(
         perception_width=784,
@@ -74,11 +75,10 @@ def run_experiment():
     total = 200
     for i in range(total):
         input_frame, target_frame = test_gen.step()
-        # 仅推理，不学习
         obs = ObservationFrame(raw=input_frame, timestamp=10000 + i)
         root = system.cells[0]
-        root.infer(obs, steps=20)  # 更多推理步数提高收敛
-        pred = root.W(root.mu)
+        root.infer(obs, steps=20)
+        pred = root.predict()
         pred_label = pred[-10:].argmax().item()
         true_label = target_frame[-10:].argmax().item()
         if pred_label == true_label:
