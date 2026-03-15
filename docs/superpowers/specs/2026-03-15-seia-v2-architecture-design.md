@@ -74,9 +74,10 @@ Cell {
 Genome {
     # === 结构基因 ===
     layers: list[LayerGene]      # 生成模型的层级描述
+    width: int                   # μ 的维度（= 生成模型输入维度）
 
     # === 通信基因 ===
-    pi_bandwidth: int            # 与邻居的通信带宽
+    pi_bandwidth: int            # 与邻居的通信带宽（≤ width）
 
     # === 学习基因 ===
     lr: float                    # 权重学习率
@@ -101,13 +102,35 @@ LayerGene {
 }
 ```
 
-### 3.2 生成模型构建
+### 3.2 维度推断规则
+
+生成模型 W 的输入是 μ（genome.width 维），输出必须等于 observation 维度（由 Receptor 提取的数据长度决定）。维度链推断规则：
+
+```
+单层: layers[0].in_features = genome.width
+      layers[0].out_features = receptor.output_dim  # 自动设置
+
+多层: layers[0].in_features = genome.width
+      layers[i].in_features = layers[i-1].out_features  # 链式推断
+      layers[-1].out_features = receptor.output_dim     # 最后一层匹配 observation
+```
+
+分裂时 observation 维度改变（Receptor 视野调整），需重建生成模型最后一层。其他层的权重可从母体复制。
+
+### 3.3 生成模型构建
 
 基因组 → 生成模型是确定性映射：
 
 ```python
-def build_generative_model(genome: Genome) -> nn.Module:
+def build_generative_model(genome: Genome, obs_dim: int) -> nn.Module:
     layers = []
+    # 强制最后一层输出匹配 observation 维度
+    genome.layers[-1].out_features = obs_dim
+    # 链式推断 in_features
+    genome.layers[0].in_features = genome.width
+    for i in range(1, len(genome.layers)):
+        genome.layers[i].in_features = genome.layers[i-1].out_features
+    # 构建
     for gene in genome.layers:
         layer = OPERATOR_REGISTRY[gene.operator].build(
             gene.in_features, gene.out_features, **gene.params
@@ -118,7 +141,7 @@ def build_generative_model(genome: Genome) -> nn.Module:
     return nn.Sequential(*layers)
 ```
 
-### 3.3 变异机制
+### 3.4 变异机制
 
 **数值变异**（每次分裂必发生）：
 ```python
@@ -138,7 +161,7 @@ child.genome.pi_bandwidth = clamp(
 
 结构变异后权重随机初始化；数值变异后权重从母体复制+扰动。
 
-### 3.4 种子基因组
+### 3.5 种子基因组
 
 ```python
 SEED_GENOME = Genome(
@@ -166,15 +189,25 @@ SEED_GENOME = Genome(
   for t in range(inference_steps):
       prediction = W(μ)
       ε = observation - prediction
-      μ ← μ - α · ∂ε²/∂μ
+      μ ← μ + α · ∂εᵀε/∂μ          # 注: 使用 ½ε² 约定，梯度无系数 2
   输出: 收敛后的 μ 和 ε
 
 学习阶段（慢时间尺度）— 仅 ACTIVE 状态:
-  ΔW = -lr · ε ⊗ ∂prediction/∂W    # 局部 Hebbian
+  ΔW = lr · ε · μᵀ                  # 局部 Hebbian，正号使误差减小
 
 元学习阶段（可选）:
   meta_W 根据 ε 趋势调整 genome
 ```
+
+**数学推导**（以 Linear 为例）：
+
+损失 L = ½||ε||² = ½||observation - W·μ||²
+
+推理梯度：∂L/∂μ = -Wᵀε，所以 μ ← μ - α·(-Wᵀε) = μ + α·Wᵀε ✓
+
+学习梯度：∂L/∂W = -ε·μᵀ，所以 W ← W - lr·(-ε·μᵀ) = W + lr·ε·μᵀ ✓
+
+符号约定：ε = observation - prediction，当预测偏小时 ε > 0，更新使 W 增大以产生更大的预测。
 
 ### 4.2 推理梯度
 
@@ -182,22 +215,35 @@ SEED_GENOME = Genome(
 
 对 Linear (prediction = W·μ + b)：
 ```
-μ ← μ + α · Wᵀ · ε
+μ ← μ + α · Wᵀ · ε       # 来自 ∂(½||ε||²)/∂μ = -Wᵀε
 ```
 
-每种算子注册时附带其解析推理梯度函数。
+对 Conv1d：使用转置卷积计算 ∂L/∂μ。每种算子注册时附带其解析推理梯度函数。
 
 **方式 b — 自动微分（fallback）**：
 
-对复杂组合模型，用 `torch.autograd.grad` 计算 ε 对 μ 的梯度。注意：autograd 仅用于推理（计算 μ 梯度），不用于学习（W 更新仍是局部 Hebbian）。
+对复杂组合模型，用 `torch.autograd.grad` 计算 L 对 μ 的梯度：
+```python
+μ.requires_grad_(True)
+L = 0.5 * ((observation - W(μ)) ** 2).sum()
+μ_grad = torch.autograd.grad(L, μ)[0]
+μ = (μ - α * μ_grad).detach()    # 梯度下降最小化 L
+```
+注意：autograd 仅用于推理（计算 μ 梯度），不用于学习（W 更新仍是局部 Hebbian）。
 
 ### 4.3 多层生成模型的局部学习
 
-每层独立计算局部误差和局部更新：
+每层独立计算局部误差和局部更新（标准分层 PC）：
 ```
-Layer N:   εₙ = μₙ₋₁ - Wₙ(μₙ)
-           ΔWₙ = -lr · εₙ · μₙᵀ
+层级约定: μ₀ = observation, μ₁ = 第一层表征, ..., μₙ = 最高层表征
+生成方向: 高层 → 低层，Wₙ 从 μₙ 预测 μₙ₋₁
+
+Layer n 的局部误差: εₙ = μₙ₋₁ - Wₙ(μₙ)     # 对下层的预测偏差
+Layer n 的权重更新: ΔWₙ = lr · εₙ · μₙᵀ      # Hebbian: 后突触误差 × 前突触活动
+Layer n 的激活更新: μₙ ← μₙ + α · (Wₙᵀ · εₙ - Wₙ₊₁ᵀ · εₙ₊₁)  # 平衡上下两层误差
 ```
+
+对非线性层（Conv, Attention），`Wₙᵀ · εₙ` 替换为对应算子的转置操作或 autograd fallback。
 
 ### 4.4 冻结后的行为
 
@@ -219,9 +265,10 @@ Layer N:   εₙ = μₙ₋₁ - Wₙ(μₙ)
 ### 5.1 三种生长信号
 
 **EXPAND（横向扩展）**：
-- 触发：μ 的时间方差持续高于阈值
+- 触发：**收敛后 ε** 的时间方差持续高于阈值（非 μ 方差，排除推理未收敛的混淆）
 - 含义：信息太多太杂，一个 Cell 处理不了
 - 动作：分裂出同级 peer，分担输入空间
+- 阈值：自适应策略，warmup 期统计基线 + Z·σ
 
 **DEEPEN（纵向加深）**：
 - 触发：ε 平台期（不再下降但仍较高）
@@ -229,7 +276,7 @@ Layer N:   εₙ = μₙ₋₁ - Wₙ(μₙ)
 - 动作：分裂出 child，在 μ 空间做更精细建模
 
 **COORDINATE（协调涌现）**：
-- 触发：多个 peer Cell 的 μ 出现稳定相关性
+- 触发：多个 peer Cell 的 μ 出现稳定相关性（详见 §5.6 检测算法）
 - 含义：这群 Cell 之间有规律可抽取
 - 动作：涌现上层 parent Cell，以 peer 们的 μ 为输入
 
@@ -264,7 +311,76 @@ Layer N:   εₙ = μₙ₋₁ - Wₙ(μₙ)
      集体覆盖的空间分辨率随扩展提升
 ```
 
-### 5.5 生长约束
+### 5.6 COORDINATE 检测算法
+
+协调者涌现是系统从扁平结构长出层级的唯一途径，定义清晰的检测算法：
+
+**检测频率**：每 `coordinate_check_interval`（默认 50）步执行一次。
+
+**检测范围**：只检查无 parent 的 peer 群（已有协调者的不重复创建）。
+
+**相关性度量**：使用 μ 的滑动窗口余弦相似度均值：
+```
+对 peer 群 G 中每对 (i, j):
+  sim_ij = mean([cosine(μ_i^t, μ_j^t) for t in recent_window])
+群相关性 = mean([sim_ij for all pairs (i,j) in G])
+```
+
+**稳定性判定**：群相关性在最近 K 次检测中持续高于阈值 τ_coord：
+```
+触发条件: correlation > τ_coord 持续 K 次检测
+τ_coord: 自适应，warmup 期统计基线 + Z·σ（同 EXPAND 阈值策略）
+K: 默认 3（即 150 步的稳定期）
+```
+
+**分组算法**：对满足条件的 peer 群，使用贪心聚类：
+```
+1. 计算两两相似度矩阵
+2. 找出相似度 > τ_coord 的连通分量
+3. 每个连通分量（≥ 3 个 Cell）产生一个协调者
+4. 连通分量 < 3 个 Cell 的不创建协调者
+```
+
+**协调者初始化**：
+```
+coordinator.genome.width = median([c.genome.width for c in group])
+coordinator.genome.layers = [LayerGene("linear",
+    sum(c.genome.pi_bandwidth for c in group),   # 输入维度
+    coordinator.genome.width,                     # μ 维度
+    "tanh")]
+coordinator.receptor = None  # 协调者无感受器，输入来自子 Cell
+```
+
+### 5.7 EXPAND 分裂时的感受器分割
+
+EXPAND 分裂时母体视野如何分配给子代：
+
+```
+母体 Receptor: offset=O, length=L, stride=S
+
+分割策略（均匀二分）:
+  母体 → offset=O, length=L//2, stride=S//2    # 前半区域，分辨率翻倍
+  子代 → offset=O+L//2*S, length=L//2, stride=S//2  # 后半区域
+
+约束: 不重叠、不遗漏
+特例: stride=1 时不再降低 stride，改为纯缩小 length
+```
+
+### 5.8 DEEPEN 分裂的数据流方向
+
+DEEPEN 分裂产出的 child 工作在母体的 μ 空间上——child 是更高层的抽象：
+```
+数据流: observation → [母体推理→μ_parent] → [child推理→μ_child]
+child.observation = μ_parent (或其 pi_bandwidth 截断)
+child.W 预测 μ_parent (生成方向: μ_child → μ_parent 的预测)
+```
+
+与 COORDINATE 的区别：
+- DEEPEN：单个母体深化自身，child 是母体的"精细层"
+- COORDINATE：多个 peer 的协调者，parent 是群体的"抽象层"
+- 两者数据流方向相同（高层 μ 预测低层），但触发条件和规模不同
+
+### 5.9 生长约束
 
 - FM 余额必须充足才能分裂
 - 总节点数可选设上限
@@ -280,7 +396,13 @@ Layer N:   εₙ = μₙ₋₁ - Wₙ(μₙ)
 ```
 FM_i = ΔPredictionQuality_i / Energy_i
 
-Energy = W.param_count × genome.width × genome.inference_steps
+ΔPredictionQuality:
+  窗口 W 内的误差下降量 = mean(ε_history[前半]) - mean(ε_history[后半])
+  新生 Cell（无历史）: FM = 0，warmup 期不参与竞争排名
+
+Energy = W.param_count × genome.inference_steps
+  # param_count 已隐含 width 信息（Linear: params = in × out）
+  # inference_steps 乘入以惩罚低效推理
 ```
 
 推理步数进入能量公式——驱动系统演化出高效推理。
@@ -433,18 +555,29 @@ Link 不区分横向/纵向——统一机制，语义由层级关系隐式决�
 ### 9.2 通信协议
 
 ```
-A 发送 μ_a[:bandwidth] → B
-B 预测 A: pred_ba = W_ba(μ_b_public)
-预测误差: ε_ba = μ_a_public - pred_ba
-融合: μ_a += coupling · ε_ab, μ_b += coupling · ε_ba
+Step 1 — 双向发送公开部分:
+  A 发送 μ_a_pub = μ_a[:bandwidth]
+  B 发送 μ_b_pub = μ_b[:bandwidth]
+
+Step 2 — 双向预测:
+  A 预测 B: pred_ab = W_ab(μ_a_pub)
+  B 预测 A: pred_ba = W_ba(μ_b_pub)
+
+Step 3 — 双向误差:
+  ε_ab = μ_b_pub - pred_ab    # A 对 B 的预测误差（A 未知的 B 的信息）
+  ε_ba = μ_a_pub - pred_ba    # B 对 A 的预测误差（B 未知的 A 的信息）
+
+Step 4 — 双向融合:
+  μ_a += coupling · ε_ab      # A 用"自己不了解的 B 的信息"修正
+  μ_b += coupling · ε_ba      # B 用"自己不了解的 A 的信息"修正
 ```
 
-通信量自适应：环境稳定 → ε 小 → 几乎不传；环境突变 → ε 大 → 大量交换。
+通信量自适应：环境稳定 → 互相预测准确 → ε 小 → 几乎不传；环境突变 → ε 大 → 大量交换。
 
 ### 9.3 连接生命周期
 
 - **诞生**：分裂时自动建立；协调者涌现时建立
-- **淘汰**：fm_balance < 0 持续 N 步 + 双向零流量 → 断开
+- **淘汰**：fm_balance < 0 持续 N 步 + 双向零流量 → 进入确认期（2N 步） → 确认期内未恢复才断开。连接稳定性偏好：断开的确认期 = 2× 建立后的 warmup 期（对应 principles §7 "物理连接具有强稳定性偏好"）
 - **新建**：协调者发现两个无连接 Cell 的 μ 相关性高 → 建立直连
 
 ### 9.4 拓扑涌现
@@ -470,17 +603,53 @@ B 预测 A: pred_ba = W_ba(μ_b_public)
 
 ```
 Phase 1: 感受 — 叶子 Cell 通过 Receptor 提取视野
-Phase 2: 自底向上推理 — 叶子→根，逐层推理+peer交换
-Phase 3: 自顶向下修正 — 根→叶子，prior 下发+微调
-Phase 4: 学习 — 所有 ACTIVE Cell/Link 局部更新
-Phase 5: 元学习 — 每 M 步调整 genome（可选）
-Phase 6: 结构决策 — 生长/冻结/淘汰
+Phase 2: 层级推理（同步迭代）— 所有层级同时迭代，非先底后顶
+Phase 3: 学习 — 所有 ACTIVE Cell/Link 局部更新
+Phase 4: 元学习 — 每 M 步调整 genome（可选）
+Phase 5: 结构决策 — 生长/冻结/淘汰
 ```
+
+### 10.1.1 Phase 2 层级推理的详细说明
+
+**与 Rao & Ballard 一致**：所有层级同步迭代推理，而非先自底向上再自顶向下。每一推理步中：
+
+```
+for t in range(max_inference_steps):
+    # 所有 Cell 同时执行一步推理（可并行）
+    for cell in all_cells:
+        if cell.is_leaf():
+            cell.observation = cell.receptor.extract(obs)
+        else:
+            # 协调者的 observation = 子 Cell 的 μ 拼接
+            cell.observation = concat([c.μ[:π] for c in cell.children])
+
+        prediction = cell.W(cell.μ)
+        cell.ε = cell.observation - prediction
+
+        # μ 更新：平衡来自下层误差和上层误差
+        bottom_up = cell.W.T @ cell.ε              # 来自本层预测误差
+        top_down = 0
+        if cell.parent:
+            top_down = parent_link.top_down_grad()   # 来自上层的误差信号
+        cell.μ += α · (bottom_up - top_down)
+
+    # 同级 peer Link 交换（可并行）
+    for link in all_peer_links:
+        link.exchange()
+
+    # 检查收敛（可选提前终止）
+    if all_converged():
+        break
+```
+
+这是标准 PC 的同步推理方案——信息同时自底向上和自顶向下流动，在全局收敛时所有层级的 μ 和 ε 同时稳定。
+
+**与旧设计的关键区别**：不再有显式的 "先 bottom-up 再 top-down" 两个 Phase，而是在每个推理步中隐含两个方向的信息流。
 
 ### 10.2 并行性
 
-可并行：同级 Cell 推理、同级 Link 交换、所有 Cell/Link 学习
-必须串行：自底向上 vs 自顶向下、结构决策（需全局 FM）
+可并行：同级 Cell 推理（同一推理步内）、同级 Link 交换、所有 Cell/Link 学习
+必须串行：推理步之间（t 到 t+1）、结构决策（需全局 FM）
 
 ### 10.3 计算复杂度
 
@@ -641,17 +810,44 @@ src/
 
 ## 附录：与 principles.md 的映射
 
-| 原则 | 本设计的对应 |
-|------|------------|
-| 本体发生（道生一） | 种子 Cell 开始，分裂演化 |
-| 身份即过程 | Cell 的 genome/W/μ 持续变化 |
-| 预测编码 | 标准 PC 作为核心学习机制 |
-| 学习机制开放性 | 算子注册表允许不同学习结构共存 |
-| 误差即信号 | EXPAND/DEEPEN/COORDINATE 三信号 |
-| 参数固化 | FROZEN 状态 = W 不变但 μ 仍推理 |
-| 多维评价 | FM + SI + AP |
-| 治理自相似性 | 每层 Cell 相同的 predict→compare→adapt |
-| 存在即连接 | Link 机制，无全局 ID |
-| 带宽即先验 | pi_bandwidth 约束通信 |
-| 持续演化律 | 完整持久化，永不归零 |
-| 观测者即园丁 | 适配器选择数据，不直接操纵结构 |
+| 原则 | 本设计的对应 | 状态 |
+|------|------------|------|
+| **第一章 本体论** | | |
+| 本体发生（道生一） | 种子 Cell 开始，分裂演化 | 直接映射 |
+| 身份即过程 | Cell 的 genome/W/μ 持续变化 | 直接映射 |
+| 系统与环境 | ObservationFrame 统一环境接口，适配器在边界 | 直接映射 |
+| 路径依赖 | 种子随机初始化+初始数据不可逆影响演化轨迹 | 沿用 v1 §3.8 |
+| **第二章 生成论** | | |
+| 初始状态（种子） | 单 Cell + SeedGenome，最小功能单元 | 直接映射 |
+| 结构分裂 | EXPAND/DEEPEN/COORDINATE 三信号 | 直接映射 |
+| 三元演化律 | 不强制涌现，但竞争机制允许对立子代自然出现 | 留白观察 |
+| 治理自相似性 | 每层 Cell 相同的 predict→compare→adapt | 直接映射 |
+| 持续演化律 | 完整持久化，永不归零 | 直接映射 |
+| 遗忘即代谢 | 淘汰回收流程：降权→休眠→回收，知识归档 | 沿用 v1 §8.7 |
+| 规则可演化性 | 元学习调整学习规则参数，基因组变异改变结构 | 直接映射 |
+| 有限性与终结 | Cell 可终结，知识通过算子库传递给后继者 | 直接映射 |
+| **第三章 认识论** | | |
+| 预测编码 | 标准 PC 作为核心学习机制 | 直接映射 |
+| 学习机制开放性 | 算子注册表允许不同结构共存竞争 | 直接映射 |
+| 误差即信号 | 预测误差三重角色（学习/生长/路由） | 直接映射 |
+| 不确定性原则 | 冻结/分裂判定区分认知不确定性 vs 环境随机性（沿用 v1 §2.5 近似策略：误差下降率+绝对值） | 沿用 v1 §2.5 |
+| 学习即压缩 | FM 分母含能量，驱动更精简结构；冻结=高效压缩 | 直接映射 |
+| **第四章 代谢论** | | |
+| 参数固化 | FROZEN 状态 = W 不变但 μ 仍推理 | 直接映射 |
+| 可塑性连续谱 | v2 Phase 1 沿用二值（ACTIVE/FROZEN），未来引入 plasticity ∈ [0,1] 连续谱 | 待补充 |
+| 回收原则 | 三维评价（FM+SI+AP）决定回收，渐进确认期 | 直接映射 |
+| 临界性原则 | FM 竞争平衡有序（冻结）与混沌（变异），元学习调节 | 间接映射 |
+| **第五章 价值论** | | |
+| 多维评价 | FM + SI + AP | 直接映射 |
+| 能量守恒 | Energy 公式约束每个计算的代价 | 直接映射 |
+| **第六章 治理论** | | |
+| 多层治理 | 层级 Cell 结构，每层自治 | 直接映射 |
+| 饥荒协议 | 沿用 v1 spec §18 设计 | 沿用 v1 |
+| **第七章 拓扑论** | | |
+| 存在即连接 | Link 机制，无全局 ID，纯信号感知 | 直接映射 |
+| 连接稳定性偏好 | Link 断开确认期 = 2× 建立 warmup（不对称保护） | 直接映射 |
+| 带宽即先验 | pi_bandwidth 约束通信 | 直接映射 |
+| 涌现条件与代价 | COORDINATE 需 ≥3 peer + 稳定相关性 + FM 成本 | 直接映射 |
+| 降级方案原则 | 预设算子作为涌现失败时的 fallback 基因 | 直接映射 |
+| **第八章 观测者准则** | | |
+| 观测者即园丁 | 适配器选择数据，不直接操纵结构 | 直接映射 |
