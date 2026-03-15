@@ -97,9 +97,9 @@ class TestLinkIntegration:
         from src.link import Link, LinkGenome
         from src.receptor import Receptor
         child_genome = mutate_numeric(root.genome)
-        child = Cell(genome=child_genome, receptor=Receptor(0, 8, 1))
+        child = Cell(genome=child_genome, receptor=Receptor(0, 8, 1), device=sys.device)
         bw = min(root.genome.pi_bandwidth, child.genome.pi_bandwidth)
-        link = Link(LinkGenome(bandwidth=bw))
+        link = Link(LinkGenome(bandwidth=bw), device=sys.device)
         root.peers.append(link)
         child.peers.append(link)
         sys.cells.append(child)

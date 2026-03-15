@@ -26,15 +26,31 @@ class System:
         self.obs_dim = obs_dim
         self.step_count = 0
 
+        # 解析 device
+        if self.config.device == "auto":
+            self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        else:
+            self.device = torch.device(self.config.device)
+
+        # 解析 min_receptor_length — spec §5.1
+        if self.config.min_receptor_length == 0:
+            self.min_receptor_length = max(obs_dim // 16, 4)
+        else:
+            self.min_receptor_length = self.config.min_receptor_length
+
         # 种子 Cell — spec §5.2
         genome = copy.deepcopy(seed_genome or SEED_GENOME)
         receptor = Receptor(offset=0, length=obs_dim, stride=1)
-        seed = Cell(genome=genome, receptor=receptor)
+        seed = Cell(genome=genome, receptor=receptor, device=self.device)
         self.cells: list[Cell] = [seed]
         self.link_endpoints: list[tuple[Link, Cell, Cell]] = []
 
     def step(self, obs: ObservationFrame):
         """单步五阶段 — spec §10.1"""
+        # obs device 统一（local copy 避免修改传入对象）
+        raw = obs.raw.to(self.device)
+        obs = ObservationFrame(raw=raw, timestamp=obs.timestamp)
+
         # Phase 2: 推理（含 Phase 1 感受）— spec §10.1.1
         if self.config.inference_mode == "jacobi":
             self._infer_jacobi(obs)
@@ -88,7 +104,7 @@ class System:
                     parent = cell.parent
                     bw = cell.genome.pi_bandwidth
                     offset = parent.child_offset(cell)
-                    top_down = torch.zeros(cell.genome.width)
+                    top_down = torch.zeros(cell.genome.width, device=self.device)
                     top_down[:bw] = parent.epsilon[offset:offset + bw]
                 # 恢复为快照值再更新（Jacobi 语义）
                 cell.mu = mu_old[id(cell)]
@@ -198,11 +214,11 @@ class System:
         cell.pc_layers = cell._rebuild_pc_layers()
 
         child_genome = mutate_numeric(cell.genome)
-        child = Cell(genome=child_genome, receptor=child_receptor)
+        child = Cell(genome=child_genome, receptor=child_receptor, device=self.device)
 
         # 建立 peer Link
         bw = min(cell.genome.pi_bandwidth, child.genome.pi_bandwidth)
-        link = Link(LinkGenome(bandwidth=bw))
+        link = Link(LinkGenome(bandwidth=bw), device=self.device)
         cell.peers.append(link)
         child.peers.append(link)
         self.link_endpoints.append((link, cell, child))
