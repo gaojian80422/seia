@@ -64,3 +64,19 @@ def test_runner_config_mapping():
     assert genome.lr == 0.01
     assert genome.inference_steps == 10
     assert sys_config.max_inference_steps == 10
+
+
+def test_runner_sweep():
+    """sweep 多个配置，返回结果列表"""
+    from experiments.runner import ExperimentRunner
+    configs = [
+        ExperimentConfig(name="w=8", width=8, epochs=1, steps_per_epoch=5,
+                         test_samples=3, test_inference_steps=3),
+        ExperimentConfig(name="w=16", width=16, epochs=1, steps_per_epoch=5,
+                         test_samples=3, test_inference_steps=3),
+    ]
+    runner = ExperimentRunner(synthetic=True, synthetic_n=50)
+    results = runner.sweep(configs)
+    assert len(results) == 2
+    assert results[0].config.name == "w=8"
+    assert results[1].config.name == "w=16"

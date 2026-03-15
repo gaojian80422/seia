@@ -170,3 +170,30 @@ class ExperimentRunner:
             cell_count=epoch_metrics[-1].cell_count,
             duration_seconds=duration,
         )
+
+    def sweep(self, configs: list[ExperimentConfig]) -> list[ExperimentResult]:
+        """批量执行实验并打印对比表格"""
+        results = []
+        for config in configs:
+            print(f"\n{'=' * 50}")
+            print(f"运行: {config.name}")
+            print(f"  width={config.width}, layers={len(config.layers) if config.layers else 1}")
+            try:
+                result = self.run(config)
+                results.append(result)
+            except Exception as e:
+                print(f"  实验失败: {e}")
+        if results:
+            self._print_comparison(results)
+        return results
+
+    def _print_comparison(self, results: list[ExperimentResult]):
+        """打印对比表格，按测试准确率降序"""
+        sorted_results = sorted(results, key=lambda r: r.test_accuracy, reverse=True)
+        print(f"\n{'=' * 60}")
+        print("实验对比（按测试准确率降序）")
+        print(f"{'=' * 60}")
+        print(f"{'实验名':<20} {'训练 acc':>10} {'测试 acc':>10} {'Cells':>6} {'耗时':>8}")
+        print(f"{'-' * 20} {'-' * 10} {'-' * 10} {'-' * 6} {'-' * 8}")
+        for r in sorted_results:
+            print(f"{r.config.name:<20} {r.train_accuracy:>9.1f}% {r.test_accuracy:>9.1f}% {r.cell_count:>6} {r.duration_seconds:>7.1f}s")
