@@ -1,0 +1,49 @@
+"""系统配置与参数约束 — spec §12"""
+from dataclasses import dataclass, field
+
+
+@dataclass
+class SystemConfig:
+    """系统级配置（不可演化的搜索空间边界）— spec §12.2"""
+    # 元学习开关
+    meta_enabled: bool = True
+    archive_enabled: bool = True
+    # 规模约束
+    max_cells: int = 1000
+    max_depth: int = 10
+    # 推理约束
+    max_inference_steps: int = 50
+    convergence_threshold: float = 1e-3
+    # 带宽约束
+    min_pi_bandwidth: int = 2
+    max_pi_bandwidth: int = 256
+    # 生命周期
+    recycle_patience: int = 100
+    coordinate_check_interval: int = 50
+    # 算子库
+    library_max_size: int = 500
+    available_operators: list[str] = field(
+        default_factory=lambda: ["linear", "conv1d", "conv2d", "attention"]
+    )
+
+
+# 可演化参数的合法范围 — spec §12.3
+PARAM_CONSTRAINTS = {
+    "lr": {"min": 1e-6, "max": 1.0},
+    "inference_steps": {"min": 1, "max": 50},
+    "inference_alpha": {"min": 1e-4, "max": 1.0},
+    "pi_bandwidth": {"min": 2, "max": 256},
+    "width": {"min": 2, "max": 1024},
+    "plateau_patience": {"min": 5, "max": 500},
+    "freeze_ratio": {"min": 0.01, "max": 0.99},
+    "mutation_rate": {"min": 0.001, "max": 0.5},
+    "structure_mutation_prob": {"min": 0.0, "max": 0.5},
+}
+
+
+def clamp_param(name: str, value: float) -> float:
+    """将参数限制在合法范围内 — spec §12.3"""
+    bounds = PARAM_CONSTRAINTS.get(name)
+    if bounds is None:
+        return value
+    return max(bounds["min"], min(bounds["max"], value))
