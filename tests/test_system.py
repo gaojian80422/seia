@@ -171,3 +171,55 @@ class TestAdaptiveExpand:
             obs = ObservationFrame(raw=signal, timestamp=t)
             sys.step(obs)
         assert len(sys.cells) >= 1
+
+    def test_expand_min_receptor_length(self):
+        """receptor 太小时 _expand 返回 None"""
+        config = SystemConfig(device="cpu", min_receptor_length=100)
+        sys = System(obs_dim=100, config=config)
+        cell = sys.cells[0]
+        result = sys._expand(cell)
+        assert result is None  # 100 < 2*100=200
+
+
+class TestMuChangeAndRecycle:
+    def test_mu_change_recorded(self):
+        """System.step 后 Cell 的 mu_change_history 有记录"""
+        sys = System(obs_dim=16, config=SystemConfig(device="cpu"))
+        obs = ObservationFrame(raw=torch.randn(16), timestamp=0)
+        sys.step(obs)
+        assert len(sys.cells[0].mu_change_history) == 1
+
+    def test_recycle_removes_bad_cell(self):
+        """FM 持续为负且 SI/AP 低的 Cell 被淘汰"""
+        from src.cell import Cell
+        from src.genome import SEED_GENOME
+        from src.receptor import Receptor
+        import copy
+
+        config = SystemConfig(device="cpu", recycle_patience=5,
+                              si_threshold=0.3, ap_threshold=0.01)
+        sys = System(obs_dim=32, config=config)
+
+        # 手动添加一个 "坏" cell
+        bad_genome = copy.deepcopy(SEED_GENOME)
+        bad_cell = Cell(genome=bad_genome, receptor=Receptor(0, 16, 1),
+                        device=sys.device)
+        # 伪造持续负 FM 的历史（误差上升）
+        bad_cell.error_history.extend([0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.1, 1.2])
+        bad_cell.mu_change_history.extend([10.0] * 20)  # 不稳定
+        bad_cell._negative_fm_steps = config.recycle_patience + 1
+        sys.cells.append(bad_cell)
+        assert len(sys.cells) == 2
+
+        sys._structure_decisions()
+        assert len(sys.cells) == 1
+
+    def test_recycle_preserves_single_cell(self):
+        """只有 1 个 Cell 时不淘汰"""
+        config = SystemConfig(device="cpu", recycle_patience=1)
+        sys = System(obs_dim=16, config=config)
+        root = sys.cells[0]
+        root.error_history.extend([0.5, 0.6, 0.7, 0.8])
+        root._negative_fm_steps = 100
+        sys._structure_decisions()
+        assert len(sys.cells) == 1  # 保留

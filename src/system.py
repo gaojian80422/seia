@@ -8,7 +8,7 @@ from src.cell import Cell, CellState
 from src.config import SystemConfig
 from src.genome import SEED_GENOME, mutate_numeric
 from src.receptor import Receptor, ObservationFrame
-from src.evaluation import compute_fm
+from src.evaluation import compute_fm, compute_si, compute_ap
 from src.link import Link, LinkGenome
 
 
@@ -51,11 +51,19 @@ class System:
         raw = obs.raw.to(self.device)
         obs = ObservationFrame(raw=raw, timestamp=obs.timestamp)
 
+        # 记录推理前 mu（用于 mu_change_history）
+        mu_before = {id(c): c.mu.clone() for c in self.cells}
+
         # Phase 2: 推理（含 Phase 1 感受）— spec §10.1.1
         if self.config.inference_mode == "jacobi":
             self._infer_jacobi(obs)
         else:
             self._infer_autonomous(obs)
+
+        # 记录 mu 变化量 — spec §6.2 SI 稳定性计算
+        for cell in self.cells:
+            change = (cell.mu - mu_before[id(cell)]).norm().item()
+            cell.mu_change_history.append(change)
 
         # Phase 3: 学习 — 所有 ACTIVE Cell + Link
         for cell in self.cells:
@@ -149,7 +157,11 @@ class System:
             cell_b.mu[:bw] = mu_b_new[:bw]
 
     def _structure_decisions(self):
-        """生长/冻结/淘汰决策 — spec §5"""
+        """生长/冻结/淘汰决策 — spec §5, §6.4"""
+        # === 淘汰（始终执行，不受 max_cells 限制）===
+        self._recycle_decisions()
+
+        # === EXPAND（受 max_cells 限制）===
         if len(self.cells) >= self.config.max_cells:
             return
 
@@ -164,6 +176,57 @@ class System:
                         new_cells.append(child)
 
         self.cells.extend(new_cells)
+
+    def _recycle_decisions(self):
+        """三维评价淘汰 — spec §6.4"""
+        if len(self.cells) <= 1:
+            return  # 保留至少 1 个 cell
+
+        to_remove = []
+        for cell in self.cells:
+            if cell.state != CellState.ACTIVE:
+                continue
+            # 计算 FM
+            param_count = sum(
+                p.numel() for layer in cell.pc_layers
+                for p in (layer.W.parameters() if hasattr(layer.W, 'parameters') else [])
+            )
+            fm = compute_fm(cell.error_history, param_count, cell.genome.inference_steps)
+
+            if fm > 0 or fm == 0.0:
+                cell._negative_fm_steps = 0
+                continue
+
+            # FM < 0
+            cell._negative_fm_steps += 1
+
+            # SI/AP 保护检查
+            si = compute_si(cell, self.cells)
+            ap = compute_ap(cell.error_history)
+
+            if si > self.config.si_threshold:
+                continue  # KEEP_REDUNDANCY
+            if ap > self.config.ap_threshold:
+                continue  # KEEP_POTENTIAL
+            if cell._negative_fm_steps >= self.config.recycle_patience:
+                to_remove.append(cell)
+
+        for cell in to_remove:
+            self._recycle(cell)
+
+    def _recycle(self, cell: Cell):
+        """回收 Cell — spec §6.4"""
+        # 1. 解除 link
+        self.link_endpoints = [
+            (link, a, b) for link, a, b in self.link_endpoints
+            if a is not cell and b is not cell
+        ]
+        # 2. 子 Cell 变为 orphan
+        for child in cell.children:
+            child.parent = None
+        # 3. 冻结 genome 归档（预留，需要 OperatorLibrary 集成）
+        # 4. 移除
+        self.cells.remove(cell)
 
     def _check_expand_adaptive(self, cell: Cell) -> bool:
         """自适应 EXPAND 阈值检查 — spec §5.1
