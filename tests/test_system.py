@@ -190,8 +190,8 @@ class TestMuChangeAndRecycle:
         assert len(sys.cells[0].mu_change_history) == 1
 
     def test_recycle_removes_bad_cell(self):
-        """FM 持续为负且 SI/AP 低的 Cell 被淘汰"""
-        from src.cell import Cell
+        """FM 持续为负且 SI/AP 低的 Cell 经三阶段后被淘汰"""
+        from src.cell import Cell, CellState
         from src.genome import SEED_GENOME
         from src.receptor import Receptor
         import copy
@@ -204,15 +204,30 @@ class TestMuChangeAndRecycle:
         bad_genome = copy.deepcopy(SEED_GENOME)
         bad_cell = Cell(genome=bad_genome, receptor=Receptor(0, 16, 1),
                         device=sys.device)
-        # 伪造持续负 FM 的历史（误差上升）
+        # 伪造持续负 FM 的历史（误差上升：后半 > 前半）
         bad_cell.error_history.extend([0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.1, 1.2])
         bad_cell.mu_change_history.extend([10.0] * 20)  # 不稳定
-        bad_cell._negative_fm_steps = config.recycle_patience + 1
+        # 步数已超过 recycle_patience，触发 ACTIVE → MARKED
+        bad_cell._negative_fm_steps = config.recycle_patience
         sys.cells.append(bad_cell)
         assert len(sys.cells) == 2
 
-        sys._structure_decisions()
+        # 第一轮：ACTIVE → MARKED
+        sys._recycle_decisions()
+        assert bad_cell.state == CellState.MARKED
+
+        # 快速推进计数超过 buffer_steps，触发 MARKED → BUFFERED
+        buffer_steps = bad_cell.genome.developmental.recycle_buffer_steps
+        bad_cell._negative_fm_steps = config.recycle_patience + buffer_steps
+
+        # 第二轮：MARKED → BUFFERED
+        sys._recycle_decisions()
+        assert bad_cell.state == CellState.BUFFERED
+
+        # 第三轮：BUFFERED → RECYCLED（删除）
+        sys._recycle_decisions()
         assert len(sys.cells) == 1
+        assert bad_cell not in sys.cells
 
     def test_recycle_preserves_single_cell(self):
         """只有 1 个 Cell 时不淘汰"""
@@ -269,3 +284,154 @@ class TestAutoFreeze:
             obs = ObservationFrame(raw=signal, timestamp=t)
             sys.step(obs)
         # 不管是否冻结，不崩溃即可
+
+
+class TestThreePhaseRecycle:
+    """三阶段回收：ACTIVE→MARKED→BUFFERED→RECYCLED — spec §6.4"""
+
+    def test_active_to_marked(self):
+        """ACTIVE Cell FM 持续负 → 进入 MARKED"""
+        from src.cell import CellState, Cell
+        from src.genome import SEED_GENOME
+        from src.receptor import Receptor
+        import copy
+
+        # si_threshold=1.0 确保 SI 保护不触发（SI 始终 ≤ 1）
+        # ap_threshold=0.0 确保 AP 保护也不触发（误差递减斜率 ≤ 0）
+        config = SystemConfig(device="cpu", recycle_patience=5,
+                              si_threshold=1.0, ap_threshold=0.0)
+        system = System(obs_dim=32, config=config)
+        cell = system.cells[0]
+        # 注入第二个 cell（不重叠感受野），避免触发单 cell 保护
+        dummy = Cell(genome=copy.deepcopy(SEED_GENOME),
+                     receptor=Receptor(0, 16, 1), device=system.device)
+        system.cells.append(dummy)
+
+        # 模拟 FM 持续为负（误差上升：后半 > 前半）
+        cell.error_history.extend([1.0] * 100 + [2.0] * 100)
+        # 模拟已累计足够多的负 FM 步数（>= recycle_patience）
+        cell._negative_fm_steps = config.recycle_patience
+        system._recycle_decisions()
+        assert cell.state == CellState.MARKED
+
+    def test_marked_recovery(self):
+        """MARKED Cell FM 恢复为正 → 回到 ACTIVE"""
+        from src.cell import CellState, Cell
+        from src.genome import SEED_GENOME
+        from src.receptor import Receptor
+        import copy
+
+        config = SystemConfig(device="cpu", recycle_patience=5)
+        system = System(obs_dim=32, config=config)
+        cell = system.cells[0]
+        # 添加第二个 cell，避免单 cell 保护直接 return
+        dummy = Cell(genome=copy.deepcopy(SEED_GENOME),
+                     receptor=Receptor(0, 16, 1), device=system.device)
+        system.cells.append(dummy)
+
+        cell.state = CellState.MARKED
+        cell._negative_fm_steps = 10
+        # 模拟 FM 恢复为正（前半误差 > 后半误差 → 误差下降）
+        cell.error_history.extend([2.0] * 10 + [1.0] * 10)
+        system._recycle_decisions()
+        assert cell.state == CellState.ACTIVE
+        assert cell._negative_fm_steps == 0
+
+    def test_marked_to_buffered(self):
+        """MARKED Cell 超过 buffer_steps 仍未恢复 → BUFFERED"""
+        from src.cell import CellState, Cell
+        from src.genome import SEED_GENOME
+        from src.receptor import Receptor
+        import copy
+
+        config = SystemConfig(device="cpu", recycle_patience=5)
+        system = System(obs_dim=32, config=config)
+        cell = system.cells[0]
+        # 添加第二个 cell，避免单 cell 保护直接 return
+        dummy = Cell(genome=copy.deepcopy(SEED_GENOME),
+                     receptor=Receptor(0, 16, 1), device=system.device)
+        system.cells.append(dummy)
+
+        cell.state = CellState.MARKED
+        # 误差上升（FM 持续负）
+        cell.error_history.extend([1.0] * 100 + [2.0] * 100)
+        # 超过 recycle_patience + recycle_buffer_steps
+        cell._negative_fm_steps = (config.recycle_patience
+                                   + cell.genome.developmental.recycle_buffer_steps + 1)
+        system._recycle_decisions()
+        assert cell.state == CellState.BUFFERED
+
+    def test_buffered_removed_next_round(self):
+        """BUFFERED Cell 在下一轮 _recycle_decisions 中被删除"""
+        from src.cell import CellState
+        from src.cell import Cell
+        from src.genome import SEED_GENOME
+        from src.receptor import Receptor
+        import copy
+        config = SystemConfig(device="cpu", recycle_patience=5)
+        system = System(obs_dim=32, config=config)
+
+        # 添加一个 BUFFERED cell（需要两个 cell 才不触发单 cell 保护）
+        buffered_cell = Cell(genome=copy.deepcopy(SEED_GENOME),
+                             receptor=Receptor(0, 16, 1), device=system.device)
+        buffered_cell.state = CellState.BUFFERED
+        system.cells.append(buffered_cell)
+        assert len(system.cells) == 2
+
+        system._recycle_decisions()
+        assert buffered_cell not in system.cells
+
+    def test_frozen_drift_detection(self):
+        """FROZEN Cell 误差攀升超过 50% + 持续足够步数 → 进入 MARKED"""
+        from src.cell import CellState, Cell
+        from src.genome import SEED_GENOME
+        from src.receptor import Receptor
+        import copy
+
+        config = SystemConfig(device="cpu")
+        system = System(obs_dim=32, config=config)
+        cell = system.cells[0]
+        # 添加第二个 cell，避免单 cell 保护直接 return
+        dummy = Cell(genome=copy.deepcopy(SEED_GENOME),
+                     receptor=Receptor(0, 16, 1), device=system.device)
+        system.cells.append(dummy)
+
+        # 记录基线（误差均值约 1.0）
+        cell.error_history.extend([1.0] * 20)
+        cell.freeze()  # 基线 = 1.0，_drift_alarm_steps 重置为 0
+        assert cell.frozen_error_baseline == pytest.approx(1.0, rel=1e-3)
+
+        # 模拟误差攀升超过 50%（最近 20 步均值 1.6 > 1.0 * 1.5）
+        cell.error_history.clear()
+        cell.error_history.extend([1.6] * 20)
+
+        # 足够多的漂移警报步数（到达阈值）
+        cell._drift_alarm_steps = cell.genome.developmental.freeze_patience
+        system._recycle_decisions()
+        assert cell.state == CellState.MARKED
+
+    def test_frozen_no_drift_no_mark(self):
+        """FROZEN Cell 误差稳定 → 保持 FROZEN"""
+        from src.cell import CellState, Cell
+        from src.genome import SEED_GENOME
+        from src.receptor import Receptor
+        import copy
+
+        config = SystemConfig(device="cpu")
+        system = System(obs_dim=32, config=config)
+        cell = system.cells[0]
+        # 添加第二个 cell，避免单 cell 保护直接 return
+        dummy = Cell(genome=copy.deepcopy(SEED_GENOME),
+                     receptor=Receptor(0, 16, 1), device=system.device)
+        system.cells.append(dummy)
+
+        cell.error_history.extend([1.0] * 20)
+        cell.freeze()  # 基线 = 1.0
+
+        # 误差稳定，不超过 1.5 倍基线
+        cell.error_history.clear()
+        cell.error_history.extend([1.2] * 20)
+        cell._drift_alarm_steps = 0
+        system._recycle_decisions()
+        # 漂移警报未达到 freeze_patience，应保持 FROZEN
+        assert cell.state == CellState.FROZEN
