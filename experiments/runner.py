@@ -32,6 +32,8 @@ class ExperimentConfig:
     expand_warmup_min: int = 30
     expand_z_threshold: float = 2.0
     meta_enabled: bool = False
+    # 设备
+    device: str = "auto"
     # 训练参数
     epochs: int = 5
     steps_per_epoch: int = 1000
@@ -88,6 +90,7 @@ class ExperimentRunner:
             expand_warmup_min=config.expand_warmup_min,
             expand_z_threshold=config.expand_z_threshold,
             max_inference_steps=config.inference_steps,
+            device=config.device,
         )
         return genome, sys_config
 
@@ -140,12 +143,13 @@ class ExperimentRunner:
             ))
             print(f"  Epoch {epoch}: acc={acc:.1f}%, err={mean_err:.4f}, cells={len(system.cells)}")
 
-        # 测试
+        # 测试（直接调 cell.infer，需手动转 device）
         test_gen = self._make_generator(train=False, seed=123)
         correct = 0
         for i in range(config.test_samples):
             input_frame, target_frame = test_gen.step()
-            obs = ObservationFrame(raw=input_frame, timestamp=10000 + i)
+            raw = input_frame.to(system.device)
+            obs = ObservationFrame(raw=raw, timestamp=10000 + i)
             root = system.cells[0]
             root.infer(obs, steps=config.test_inference_steps)
             pred = root.predict()
