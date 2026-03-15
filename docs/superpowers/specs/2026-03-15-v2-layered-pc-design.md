@@ -260,14 +260,17 @@ def _infer_jacobi(self, obs: ObservationFrame):
             cell.update_all_mus(top_down=top_down)
 
         # Phase C: Peer Link 交换（读 mu_old，顺序无关）
+        # 注: Jacobi 快照仅覆盖 Cell 对外可见的最高层 μ。内部 PCLayer 的
+        # 中间层 μ 不快照——它们对其他 Cell 不可见，不影响 Jacobi 顺序无关性保证。
         for link, cell_a, cell_b in self.link_endpoints:
-            link.exchange(
-                mu_a=mu_old[id(cell_a)][:cell_a.genome.pi_bandwidth],
-                mu_b=mu_old[id(cell_b)][:cell_b.genome.pi_bandwidth],
+            bw = link.genome.bandwidth
+            mu_a_new, mu_b_new = link.exchange(
+                mu_a=mu_old[id(cell_a)],
+                mu_b=mu_old[id(cell_b)],
             )
-            # exchange 返回修正量，叠加到 cell.mu 的公开部分
-            # （Link.exchange 当前直接修改传入的 mu 并返回，
-            #   需适配为返回修正量或接受引用）
+            # 将 exchange 返回的修正应用到当前（Phase B 后）的 mu
+            cell_a.mu[:bw] = mu_a_new[:bw]
+            cell_b.mu[:bw] = mu_b_new[:bw]
 
         # 收敛判定
         max_change = max(
@@ -293,10 +296,13 @@ def _infer_autonomous(self, obs: ObservationFrame):
 
     # 推理后一次 peer 交换（用当前 μ，非快照）
     for link, cell_a, cell_b in self.link_endpoints:
-        link.exchange(
-            mu_a=cell_a.public_mu(),
-            mu_b=cell_b.public_mu(),
+        bw = link.genome.bandwidth
+        mu_a_new, mu_b_new = link.exchange(
+            mu_a=cell_a.mu,
+            mu_b=cell_b.mu,
         )
+        cell_a.mu[:bw] = mu_a_new[:bw]
+        cell_b.mu[:bw] = mu_b_new[:bw]
 ```
 
 ### 3.6 Link 接口
@@ -316,6 +322,8 @@ def learn(self, mu_a: Tensor, mu_b: Tensor, lr: float):
         self.W_ab.weight.data += lr * torch.outer(eps_ab, mu_a)
         self.W_ba.weight.data += lr * torch.outer(eps_ba, mu_b)
 ```
+
+现有 `exchange_and_learn()` 保留用于向后兼容，但 System.step() 不再调用——Phase 2C 调用 `exchange()`，Phase 3 调用 `learn()`。
 
 ### 3.7 对比实验价值
 
