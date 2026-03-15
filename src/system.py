@@ -209,6 +209,8 @@ class System:
         """EXPAND 分裂 — spec §5.1, §5.6"""
         if cell.receptor is None or cell.receptor.length <= 1:
             return None
+        if cell.receptor.length < 2 * self.min_receptor_length:
+            return None  # 分裂后子代 receptor 太小
         mother_receptor, child_receptor = cell.receptor.split()
         cell.receptor = mother_receptor
         cell.pc_layers = cell._rebuild_pc_layers()
