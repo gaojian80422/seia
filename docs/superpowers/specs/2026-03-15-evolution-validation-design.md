@@ -11,9 +11,9 @@
 
 ### 触发条件（同时满足）
 
-1. FM > 0（有贡献）
-2. 误差方差 < `baseline_mean × freeze_ratio` 持续 `plateau_patience` 步（已收敛到平台期）
-3. Cell 已完成 EXPAND warmup（`_warmup_done = True`）
+1. FM >= 0（有贡献或新生 Cell 保护期内）— 注：用 >= 0 而非 > 0，因为完全收敛后 FM 可能精确为 0
+2. 误差方差 < `mean(error_history[-20:]) × freeze_ratio` 持续 `plateau_patience` 步（已收敛到平台期）— 注：使用实时误差均值，不复用 EXPAND 的 `_baseline_mean`（语义不同）
+3. Cell 已完成 EXPAND warmup（`_warmup_done = True`，至少运行了 expand_warmup_min 步）
 
 ### 实现
 
@@ -24,12 +24,13 @@ Cell 新增 `_plateau_steps: int = 0` 计数器。
 ```
 for each ACTIVE cell:
     variance = var(error_history[-20:])
-    if warmup_done and variance < baseline_mean * freeze_ratio:
+    error_mean = mean(error_history[-20:])
+    if warmup_done and variance < error_mean * freeze_ratio:
         _plateau_steps += 1
     else:
         _plateau_steps = 0
 
-    if _plateau_steps >= plateau_patience and FM > 0:
+    if _plateau_steps >= plateau_patience and FM >= 0:
         cell.state = FROZEN
         log: [step=N] FREEZE cell_id (FM=x, plateau=y)
 ```
@@ -74,10 +75,40 @@ class PhaseMetrics:
 
 ### 事件检测方式
 
-不修改 System 内部，在 runner 层检测：
-- EXPAND：step 后 `len(cells)` 增加
-- FREEZE：step 后有 Cell 状态变为 FROZEN
-- RECYCLE：step 后 `len(cells)` 减少
+不修改 System 内部，在 runner 层通过 id 集合 + 状态快照检测（处理同步事件）：
+
+```
+step 前：
+  ids_before = {id(c) for c in system.cells}
+  states_before = {id(c): c.state for c in system.cells}
+
+step 后：
+  ids_after = {id(c) for c in system.cells}
+  EXPAND = ids_after - ids_before（新增 id）
+  RECYCLE = ids_before - ids_after（消失 id）
+  FREEZE = {id for id in ids_after & ids_before
+            if states_before[id] == ACTIVE and system cell state == FROZEN}
+```
+
+### 数据生成器适配
+
+ShiftSequenceGenerator 只有 `get_frame(t)` 接口（无状态），Rule110Generator 有 `step()` 接口（有状态）。EvolutionRunner 在内部统一为 `step()` 风格：
+
+```python
+# Phase.generator_fn 返回的生成器须有 step() → (current, next) 接口
+# ShiftSequenceGenerator 适配：
+class ShiftAdapter:
+    def __init__(self, gen):
+        self._gen = gen
+        self._t = 0
+    def step(self):
+        current = self._gen.get_frame(self._t)
+        self._t += 1
+        next_frame = self._gen.get_frame(self._t)
+        return current, next_frame
+```
+
+Phase.generator_fn 返回已适配的生成器。observation 使用 `next_frame`（预测目标）。
 
 ### 与现有 ExperimentRunner 的关系
 
@@ -93,14 +124,15 @@ class PhaseMetrics:
 ### Phase 序列
 
 ```
-Phase 1: ShiftSequence(width=16) × 500 步
-  → 验证：单 Cell 能学会，误差下降
+Phase 1: ShiftSequence(width=32) × 1000 步
+  → 验证：单 Cell 学会（误差下降）+ 冻结触发
+  → error_history 包含学习全过程（高→低），FM 自然为正
+  → 收敛后误差方差趋零，plateau_patience 后触发冻结
 
-Phase 2: ShiftSequence(width=16) × 500 步（继续同数据）
-  → 验证：Cell 冻结触发（已收敛 + FM>0）
-
-Phase 3: Rule110(width=32) × 1000 步
-  → 验证：EXPAND 触发 + 新 Cell 适应 + 旧 Cell SI 保护或淘汰
+Phase 2: Rule110(width=32) × 1000 步
+  → 验证：环境切换后 EXPAND 触发 + 新 Cell 适应
+  → obs_dim 与 Phase 1 相同（都是 32），避免维度变化问题
+  → Rule110 的规则复杂度远高于 ShiftSequence，足以触发 EXPAND
 ```
 
 ### Seed 配置
@@ -114,10 +146,10 @@ Phase 3: Rule110(width=32) × 1000 步
 
 | # | 标准 | 检测 |
 |---|------|------|
-| S1 | Phase 1 误差下降 | final_error < initial_error × 0.5 |
-| S2 | Phase 2 触发冻结 | frozen_count >= 1 |
-| S3 | Phase 3 触发 EXPAND | expand_events >= 1 |
-| S4 | Phase 3 误差下降 | 后半段误差 < 前半段 |
+| S1 | Phase 1 误差下降 | final_error < initial_error × 0.5（initial_error = 前 20 步误差均值） |
+| S2 | Phase 1 触发冻结 | freeze_events >= 1 |
+| S3 | Phase 2 触发 EXPAND | expand_events >= 1 |
+| S4 | Phase 2 误差下降 | 后半段误差 < 前半段 |
 | S5 | 无崩溃 | 全程无异常，cells >= 1 |
 
 ### 事件日志格式
