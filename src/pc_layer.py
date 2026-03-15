@@ -18,14 +18,16 @@ class PCLayer:
     """
 
     def __init__(self, W: nn.Module, activation_fn: nn.Module | None,
-                 in_features: int, out_features: int, operator_name: str):
-        self.W = W
+                 in_features: int, out_features: int, operator_name: str,
+                 device: torch.device | None = None):
+        self.device = device or torch.device("cpu")
+        self.W = W.to(self.device) if device is not None else W
         self.activation_fn = activation_fn
         self.in_features = in_features
         self.out_features = out_features
         self.operator_name = operator_name
-        self.mu = torch.zeros(in_features)
-        self.epsilon = torch.zeros(out_features)
+        self.mu = torch.zeros(in_features, device=self.device)
+        self.epsilon = torch.zeros(out_features, device=self.device)
         self._mu_below: torch.Tensor | None = None
 
     def predict(self) -> torch.Tensor:
