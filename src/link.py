@@ -18,11 +18,12 @@ class LinkGenome:
 class Link:
     """双向预测通道 — spec §9.1, §9.2"""
 
-    def __init__(self, genome: LinkGenome):
+    def __init__(self, genome: LinkGenome, device: torch.device | None = None):
         self.genome = genome
+        self.device = device or torch.device("cpu")
         bw = genome.bandwidth
-        self.W_ab = nn.Linear(bw, bw, bias=False)
-        self.W_ba = nn.Linear(bw, bw, bias=False)
+        self.W_ab = nn.Linear(bw, bw, bias=False).to(self.device)
+        self.W_ba = nn.Linear(bw, bw, bias=False).to(self.device)
         # 小初始化
         nn.init.uniform_(self.W_ab.weight, -0.01, 0.01)
         nn.init.uniform_(self.W_ba.weight, -0.01, 0.01)
