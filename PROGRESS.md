@@ -1,16 +1,21 @@
 # SEIA 项目进度
 
 ## 当前阶段
-**对抗双路径集成完成**。v2 架构新增 AdversarialWrapper 结构修饰符。
+**Step 33 基础设施完成**。CUDA 全链路支持 + EXPAND 修复 + SI/AP 三维评价。139 测试通过。
 
 ## 当前状态
-对抗双路径作为可演化结构修饰符集成完成。LayerGene.adversarial 控制，build/PCLayer/变异全链路支持。120 测试通过。
+三项基础设施改进完成：CUDA device 全链路传播、EXPAND 感受器下限保护（自适应 `max(obs_dim//16, 4)`）、SI/AP 计算 + 淘汰决策集成。
 
 ## 下一步
-- 提升 MNIST 准确率至 ≥80%：增大 width / 启用 EXPAND 生长 / 多层 Cell / 组合实验
-- 实现 SI/AP 评价维度
+- Phase 2: depth_sweep(64) — 多层 PC 实验（CUDA 加速）
+- Phase 3: expand_sweep — EXPAND 生长（已修复过度分裂）
+- Phase 4: adversarial_sweep — 对抗双路径
+- width=128/256 重测（验证 EXPAND 修复效果）
 
 ## 待解决问题（按优先级）
+
+#### #20 EXPAND 大 width 过度分裂（P2，已缓解）
+**已修复**：自适应 `min_receptor_length` 下限保护。待 width=128 重测验证。
 
 #### #19 Patch 信息量瓶颈（P3，Step 19 发现）
 **现状**：v2 通过 Receptor 重新设计，待验证是否解决。
@@ -23,3 +28,5 @@
 - [x] v1→v2 清理：旧实验归档 + pytest.ini 配置（2026-03-15）
 - [x] Step 31 MNIST 验证：测试 60.5%（+15.5%），泛化 gap 从 20.8%→0.6%（2026-03-15）
 - [x] 对抗双路径集成：AdversarialWrapper + LayerGene 扩展 + PCLayer 适配 + toggle_adversarial 变异 / 120 测试通过（2026-03-15）
+- [x] Step 32 Width 扫描：width=64 测试 84.0%（+23.5%），突破 80% 目标 / width≥128 EXPAND 崩溃（2026-03-15）
+- [x] Step 33 基础设施：CUDA 全链路 + EXPAND 感受器下限 + SI/AP 三维评价 + 淘汰决策 / 139 测试通过（2026-03-15）
