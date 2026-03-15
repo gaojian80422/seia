@@ -2,7 +2,7 @@
 import torch
 import torch.nn as nn
 import pytest
-from src.genome import Genome, LayerGene, build_generative_model, SEED_GENOME
+from src.genome import Genome, LayerGene, DevelopmentalGene, build_generative_model, SEED_GENOME
 from src.genome import mutate_numeric, mutate_structure
 import copy
 
@@ -218,3 +218,45 @@ class TestMutation:
                 toggled_back = True
                 break
         assert toggled_back, "50 次结构变异未将 adversarial toggle 回 False"
+
+
+# ===== DevelopmentalGene 相关测试 =====
+
+def test_developmental_gene_defaults():
+    dg = DevelopmentalGene()
+    assert dg.expand_threshold == 0.5
+    assert dg.expand_aggression == 0.3
+    assert dg.struct_mutation_rate == 0.1
+    assert dg.freeze_patience == 50
+    assert dg.freeze_error_ratio == 0.1
+    assert dg.homeo_tau == 50.0
+    assert dg.homeo_target == 0.3
+    assert dg.lateral_inhibition_strength == 0.5
+    assert dg.complexity_alpha == 0.01
+
+
+def test_genome_has_developmental():
+    g = Genome(layers=[LayerGene("linear", out_features=32)])
+    assert hasattr(g, 'developmental')
+    assert isinstance(g.developmental, DevelopmentalGene)
+
+
+def test_seed_genome_has_developmental():
+    assert hasattr(SEED_GENOME, 'developmental')
+    assert isinstance(SEED_GENOME.developmental, DevelopmentalGene)
+
+
+def test_mutate_numeric_includes_developmental():
+    from copy import deepcopy
+    parent = deepcopy(SEED_GENOME)
+    children = [mutate_numeric(parent) for _ in range(50)]
+    thresholds = [c.developmental.expand_threshold for c in children]
+    assert len(set(round(t, 6) for t in thresholds)) > 1
+
+
+def test_developmental_param_constraints():
+    from src.config import PARAM_CONSTRAINTS
+    assert "expand_aggression" in PARAM_CONSTRAINTS
+    assert PARAM_CONSTRAINTS["expand_aggression"]["max"] == 2.0
+    assert "lateral_inhibition_strength" in PARAM_CONSTRAINTS
+    assert PARAM_CONSTRAINTS["lateral_inhibition_strength"]["max"] == 0.8

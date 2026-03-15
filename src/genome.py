@@ -26,6 +26,30 @@ class LayerGene:
 
 
 @dataclass
+class DevelopmentalGene:
+    """可演化的发育规则 — spec §3.6"""
+    # 生长规则
+    expand_threshold: float = 0.5
+    expand_direction: str = "width"
+    expand_aggression: float = 0.3
+    expand_gain_estimate: float = 1.0
+    struct_mutation_rate: float = 0.1
+    # 冻结规则
+    freeze_patience: int = 50
+    freeze_error_ratio: float = 0.1
+    # 回收规则
+    recycle_fm_threshold: float = 0.0
+    recycle_buffer_steps: int = 30
+    # 稳态可塑性
+    homeo_tau: float = 50.0
+    homeo_target: float = 0.3
+    # 侧向抑制
+    lateral_inhibition_strength: float = 0.5
+    # 复杂度惩罚
+    complexity_alpha: float = 0.01
+
+
+@dataclass
 class Genome:
     """完整基因组 — spec §3.1"""
     layers: list[LayerGene]
@@ -34,10 +58,9 @@ class Genome:
     lr: float = 1e-3
     inference_steps: int = 5
     inference_alpha: float = 0.1
-    plateau_patience: int = 50
-    freeze_ratio: float = 0.3
     mutation_rate: float = 0.1
-    structure_mutation_prob: float = 0.1
+    # 发育基因：编码所有可演化的生长/冻结/回收规则 — spec §3.6
+    developmental: DevelopmentalGene = field(default_factory=DevelopmentalGene)
 
 
 # 种子基因组 — spec §3.5
@@ -45,6 +68,7 @@ SEED_GENOME = Genome(
     layers=[LayerGene("linear", out_features=32, activation="tanh")],
     width=32,
     pi_bandwidth=8,
+    developmental=DevelopmentalGene(),
 )
 
 
@@ -112,10 +136,6 @@ def mutate_numeric(parent: Genome) -> Genome:
         "inference_steps",
         parent.inference_steps + random.randint(-1, 1),
     ))
-    child.plateau_patience = int(clamp_param(
-        "plateau_patience",
-        parent.plateau_patience + random.randint(-5, 5),
-    ))
     child.mutation_rate = clamp_param(
         "mutation_rate",
         parent.mutation_rate * (1 + random.gauss(0, 0.1)),
@@ -127,6 +147,57 @@ def mutate_numeric(parent: Genome) -> Genome:
                 "adv_lr_scale",
                 layer.adv_lr_scale * (1 + random.gauss(0, mr)),
             )
+    # DevelopmentalGene 数值字段变异 — spec §3.6
+    dg = child.developmental
+    pdg = parent.developmental
+    dg.expand_threshold = clamp_param(
+        "expand_threshold",
+        pdg.expand_threshold * (1 + random.gauss(0, mr)),
+    )
+    dg.expand_aggression = clamp_param(
+        "expand_aggression",
+        pdg.expand_aggression * (1 + random.gauss(0, mr)),
+    )
+    dg.expand_gain_estimate = clamp_param(
+        "expand_gain_estimate",
+        pdg.expand_gain_estimate * (1 + random.gauss(0, mr)),
+    )
+    dg.struct_mutation_rate = clamp_param(
+        "struct_mutation_rate",
+        pdg.struct_mutation_rate * (1 + random.gauss(0, mr)),
+    )
+    dg.freeze_patience = int(clamp_param(
+        "freeze_patience",
+        pdg.freeze_patience + random.randint(-5, 5),
+    ))
+    dg.freeze_error_ratio = clamp_param(
+        "freeze_error_ratio",
+        pdg.freeze_error_ratio * (1 + random.gauss(0, mr)),
+    )
+    dg.recycle_fm_threshold = clamp_param(
+        "recycle_fm_threshold",
+        pdg.recycle_fm_threshold + random.gauss(0, mr * 0.1),
+    )
+    dg.recycle_buffer_steps = int(clamp_param(
+        "recycle_buffer_steps",
+        pdg.recycle_buffer_steps + random.randint(-3, 3),
+    ))
+    dg.homeo_tau = clamp_param(
+        "homeo_tau",
+        pdg.homeo_tau * (1 + random.gauss(0, mr)),
+    )
+    dg.homeo_target = clamp_param(
+        "homeo_target",
+        pdg.homeo_target * (1 + random.gauss(0, mr)),
+    )
+    dg.lateral_inhibition_strength = clamp_param(
+        "lateral_inhibition_strength",
+        pdg.lateral_inhibition_strength * (1 + random.gauss(0, mr)),
+    )
+    dg.complexity_alpha = clamp_param(
+        "complexity_alpha",
+        pdg.complexity_alpha * (1 + random.gauss(0, mr)),
+    )
     return child
 
 
@@ -134,7 +205,7 @@ def mutate_structure(parent: Genome, force: bool = False,
                      available_operators: list[str] | None = None) -> Genome:
     """结构变异 — spec §3.4"""
     child = copy.deepcopy(parent)
-    if not force and random.random() > parent.structure_mutation_prob:
+    if not force and random.random() > parent.developmental.struct_mutation_rate:
         return child
     if available_operators is None:
         available_operators = list(OPERATOR_REGISTRY.keys())

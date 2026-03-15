@@ -40,16 +40,27 @@ class SystemConfig:
 
 # 可演化参数的合法范围 — spec §12.3
 PARAM_CONSTRAINTS = {
+    # 基础训练参数
     "lr": {"min": 1e-6, "max": 1.0},
     "inference_steps": {"min": 1, "max": 50},
     "inference_alpha": {"min": 1e-4, "max": 1.0},
     "pi_bandwidth": {"min": 2, "max": 256},
     "width": {"min": 2, "max": 1024},
-    "plateau_patience": {"min": 5, "max": 500},
-    "freeze_ratio": {"min": 0.01, "max": 0.99},
     "mutation_rate": {"min": 0.001, "max": 0.5},
-    "structure_mutation_prob": {"min": 0.0, "max": 0.5},
     "adv_lr_scale": {"min": 0.01, "max": 1.0},
+    # DevelopmentalGene 参数 — spec §3.6
+    "expand_threshold": {"min": 0.01, "max": 5.0},
+    "expand_aggression": {"min": 0.1, "max": 2.0},
+    "expand_gain_estimate": {"min": 0.1, "max": 10.0},
+    "struct_mutation_rate": {"min": 0.0, "max": 0.5},
+    "freeze_patience": {"min": 10, "max": 200},
+    "freeze_error_ratio": {"min": 0.01, "max": 0.5},
+    "recycle_fm_threshold": {"min": -1.0, "max": 0.5},
+    "recycle_buffer_steps": {"min": 0, "max": 100},
+    "homeo_tau": {"min": 10.0, "max": 200.0},
+    "homeo_target": {"min": 0.05, "max": 0.8},
+    "lateral_inhibition_strength": {"min": 0.0, "max": 0.8},
+    "complexity_alpha": {"min": 0.0, "max": 1.0},
 }
 
 

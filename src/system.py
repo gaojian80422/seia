@@ -194,14 +194,14 @@ class System:
             variance = torch.tensor(recent).var().item()
             error_mean = sum(recent) / len(recent)
 
-            # 平台期检测：方差 < 误差均值 × freeze_ratio
-            threshold = error_mean * cell.genome.freeze_ratio
+            # 平台期检测：方差 < 误差均值 × freeze_error_ratio（迁移自 freeze_ratio）
+            threshold = error_mean * cell.genome.developmental.freeze_error_ratio
             if threshold > 0 and variance < threshold:
                 cell._plateau_steps += 1
             else:
                 cell._plateau_steps = 0
 
-            if cell._plateau_steps < cell.genome.plateau_patience:
+            if cell._plateau_steps < cell.genome.developmental.freeze_patience:
                 continue
 
             # FM 检查
