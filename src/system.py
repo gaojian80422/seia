@@ -211,7 +211,7 @@ class System:
             )
             fm = compute_fm(cell.error_history, param_count, cell.genome.inference_steps)
             if fm > 0:  # 严格正 FM：确认 Cell 确实在学习而非停滞
-                cell.state = CellState.FROZEN
+                cell.freeze()
                 print(f"  [step={self.step_count}] FREEZE (FM={fm:.6f}, plateau={cell._plateau_steps})")
 
     def _recycle_decisions(self):

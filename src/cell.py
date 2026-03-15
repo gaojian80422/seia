@@ -16,6 +16,8 @@ import src.operators.linear  # noqa: F401
 class CellState(Enum):
     ACTIVE = auto()
     FROZEN = auto()
+    MARKED = auto()    # 回收候选（仍正常运行，给恢复机会）— spec §6.4
+    BUFFERED = auto()  # 确认回收（停止学习，等待清除）— spec §6.4
 
 
 class Cell:
@@ -49,6 +51,10 @@ class Cell:
         self.state = CellState.ACTIVE
         self._negative_fm_steps: int = 0
         self._plateau_steps: int = 0
+
+        # 冻结与漂移检测 — spec §6.4
+        self.frozen_error_baseline: float | None = None  # 冻结时的误差均值
+        self._drift_alarm_steps: int = 0                  # 环境漂移警报计数
 
         # EXPAND 自适应 warmup — spec §5.1
         self._warmup_variances: list[float] = []
@@ -139,6 +145,28 @@ class Cell:
     def predict(self) -> torch.Tensor:
         """最底层的生成预测（对 observation 的预测）"""
         return self.pc_layers[-1].predict()
+
+    def update_homeostasis(self):
+        """稳态可塑性 — spec §4.5
+        对每层 PCLayer 调用 update_gain，慢时间尺度管理激活水平避免 tanh 饱和
+        """
+        tau = self.genome.developmental.homeo_tau
+        target = self.genome.developmental.homeo_target
+        for layer in self.pc_layers:
+            layer.update_gain(tau, target)
+
+    def freeze(self):
+        """冻结 Cell — spec §6.4
+
+        设置状态为 FROZEN，记录冻结时的误差均值作为漂移检测基线，
+        同时重置漂移警报计数器。
+        """
+        self.state = CellState.FROZEN
+        if len(self.error_history) > 0:
+            self.frozen_error_baseline = sum(self.error_history) / len(self.error_history)
+        else:
+            self.frozen_error_baseline = None
+        self._drift_alarm_steps = 0
 
     def record_error(self):
         """记录误差到历史"""

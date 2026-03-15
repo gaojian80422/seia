@@ -225,3 +225,28 @@ class TestCellAdversarial:
         w_before = cell.pc_layers[0].W.W_pos.weight.data.clone()
         cell.learn()
         assert torch.allclose(cell.pc_layers[0].W.W_pos.weight.data, w_before)
+
+
+# === 新增状态扩展测试 ===
+
+def test_cell_states_exist():
+    """CellState 枚举应包含 MARKED 和 BUFFERED — spec §6.4"""
+    assert hasattr(CellState, 'MARKED')
+    assert hasattr(CellState, 'BUFFERED')
+
+
+def test_cell_frozen_baseline():
+    """freeze() 应记录误差基线并设置 FROZEN 状态 — spec §6.4"""
+    cell = Cell(genome=SEED_GENOME, receptor=Receptor(0, 32, 1))
+    for _ in range(10):
+        cell.error_history.append(1.0)
+    cell.freeze()
+    assert cell.frozen_error_baseline is not None
+    assert abs(cell.frozen_error_baseline - 1.0) < 0.01
+    assert cell.state == CellState.FROZEN
+
+
+def test_cell_drift_alarm():
+    """Cell 初始化时 _drift_alarm_steps 应为 0 — spec §6.4"""
+    cell = Cell(genome=SEED_GENOME, receptor=Receptor(0, 32, 1))
+    assert cell._drift_alarm_steps == 0
