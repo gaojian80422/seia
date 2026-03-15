@@ -27,14 +27,15 @@ class Cell:
     """
 
     def __init__(self, genome: Genome, receptor: Receptor | None,
-                 meta_learner=None):
+                 meta_learner=None, device: torch.device | None = None):
         self.genome = genome
         self.receptor = receptor
         self.meta_learner = meta_learner
+        self.device = device or torch.device("cpu")
 
         # 计算核心 — spec §2.1: 分层 PC 单元栈
         obs_dim = receptor.output_dim if receptor else genome.width
-        self.pc_layers = build_generative_model(genome, obs_dim)
+        self.pc_layers = build_generative_model(genome, obs_dim, device=self.device)
 
         # 层级关系
         self.children: list[Cell] = []
@@ -144,7 +145,7 @@ class Cell:
     def _rebuild_pc_layers(self):
         """当 receptor 变化后重建 pc_layers — spec §5.6"""
         obs_dim = self.receptor.output_dim if self.receptor else self.genome.width
-        return build_generative_model(self.genome, obs_dim)
+        return build_generative_model(self.genome, obs_dim, device=self.device)
 
     def child_offset(self, child: Cell) -> int:
         """child 在本 Cell observation 拼接中的起始偏移 — spec §10.1.1"""
