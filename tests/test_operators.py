@@ -50,3 +50,24 @@ class TestLinearOperator:
         analytic = LinearOperator.inference_grad(op, mu.detach(), epsilon.detach())
         # 解析梯度 = Wᵀε = -∂L/∂μ
         assert torch.allclose(-auto_grad, analytic, atol=1e-5)
+
+
+from src.operators.conv import Conv1dOperator
+
+
+class TestConv1dOperator:
+    def test_build(self):
+        op = Conv1dOperator.build(in_features=32, out_features=16,
+                                  kernel_size=3)
+        assert op is not None
+
+    def test_forward(self):
+        op = Conv1dOperator.build(in_features=32, out_features=16,
+                                  kernel_size=3)
+        mu = torch.randn(32)
+        pred = op(mu)
+        assert pred.shape == (16,)
+
+    def test_registered(self):
+        import src.operators.conv  # noqa
+        assert "conv1d" in OPERATOR_REGISTRY
