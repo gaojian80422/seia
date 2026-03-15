@@ -323,7 +323,7 @@ Layer n 的激活更新: μₙ ← μₙ + α · (Wₙᵀ · εₙ - εₙ₊₁
   （体现在 §10.1.1 的 top_down 项：每推理步持续施加，非仅初始化）
 ```
 
-**top-down 信号形式**：标准 PC 中，top-down 信号是持续的梯度项（见 §4.3 的 Wₙ₊₁ᵀ · εₙ₊₁），在每个推理步中作用于子 Cell 的 μ 更新。这不同于仅在推理开始时设置初始 μ 的方案——持续 top-down 是标准 PC 的核心特征。
+**top-down 信号形式**：标准 PC 中，top-down 信号是持续的梯度项（见 §4.3 的 εₙ₊₁ 项，无 W 因子——因为 μₙ 在 εₙ₊₁ 中直接出现），在每个推理步中作用于子 Cell 的 μ 更新。这不同于仅在推理开始时设置初始 μ 的方案——持续 top-down 是标准 PC 的核心特征。
 
 ### 5.4 分辨率提升
 
@@ -370,8 +370,8 @@ K: 默认 3（即 150 步的稳定期）
 ```
 coordinator.genome.width = median([c.genome.width for c in group])
 coordinator.genome.layers = [LayerGene("linear",
-    sum(c.genome.pi_bandwidth for c in group),   # 输入维度
-    coordinator.genome.width,                     # μ 维度
+    coordinator.genome.width,                     # in_features = μ 维度（W 从 μ 生成预测）
+    sum(c.genome.pi_bandwidth for c in group),   # out_features = observation 维度
     "tanh")]
 coordinator.receptor = None  # 协调者无感受器，输入来自子 Cell
 ```
@@ -789,6 +789,7 @@ class SystemConfig:
     min_pi_bandwidth: int = 2
     max_pi_bandwidth: int = 256
     recycle_patience: int = 100
+    convergence_threshold: float = 1e-3
     coordinate_check_interval: int = 50
     library_max_size: int = 500
     available_operators: list[str] = ["linear", "conv1d", "conv2d", "attention"]
