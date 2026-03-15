@@ -166,6 +166,7 @@ child.genome.pi_bandwidth = clamp(
 ```python
 SEED_GENOME = Genome(
     layers=[LayerGene("linear", "auto", 32, "tanh")],
+    width=32,                    # μ 的维度
     pi_bandwidth=8,
     lr=1e-3,
     inference_steps=5,
@@ -235,12 +236,17 @@ L = 0.5 * ((observation - W(μ)) ** 2).sum()
 
 每层独立计算局部误差和局部更新（标准分层 PC）：
 ```
-层级约定: μ₀ = observation, μ₁ = 第一层表征, ..., μₙ = 最高层表征
+层级约定: μ₀ = observation（固定，不更新）, μ₁ = 第一层表征, ..., μₙ = 最高层表征
 生成方向: 高层 → 低层，Wₙ 从 μₙ 预测 μₙ₋₁
 
 Layer n 的局部误差: εₙ = μₙ₋₁ - Wₙ(μₙ)     # 对下层的预测偏差
 Layer n 的权重更新: ΔWₙ = lr · εₙ · μₙᵀ      # Hebbian: 后突触误差 × 前突触活动
 Layer n 的激活更新: μₙ ← μₙ + α · (Wₙᵀ · εₙ - Wₙ₊₁ᵀ · εₙ₊₁)  # 平衡上下两层误差
+
+边界条件:
+  底层 μ₀ = observation，固定不更新（由感受器提供，是外部事实）
+  顶层 μₙ 无上层误差: μₙ ← μₙ + α · Wₙᵀ · εₙ  （无 Wₙ₊₁ᵀ · εₙ₊₁ 项）
+  若未来引入先验 prior: μₙ ← μₙ + α · (Wₙᵀ · εₙ - λ · (μₙ - prior))
 ```
 
 对非线性层（Conv, Attention），`Wₙᵀ · εₙ` 替换为对应算子的转置操作或 autograd fallback。
@@ -296,9 +302,12 @@ Layer n 的激活更新: μₙ ← μₙ + α · (Wₙᵀ · εₙ - Wₙ₊₁�
 协调者的 observation = concat([child.μ[:π] for child in children])
 协调者的 prediction = W_coord(μ_coord)
 
-自底向上: 子 Cell 的 μ[:π] 汇报给协调者
-自顶向下: 协调者的 prediction 作为子 Cell 推理的初始 μ (top-down prior)
+自底向上: 子 Cell 的 μ[:π] 汇报给协调者（作为协调者的 observation）
+自顶向下: 协调者的 ε 通过 parent-child Link 传递梯度信号给子 Cell
+  （体现在 §10.1.1 的 top_down 项：每推理步持续施加，非仅初始化）
 ```
+
+**top-down 信号形式**：标准 PC 中，top-down 信号是持续的梯度项（见 §4.3 的 Wₙ₊₁ᵀ · εₙ₊₁），在每个推理步中作用于子 Cell 的 μ 更新。这不同于仅在推理开始时设置初始 μ 的方案——持续 top-down 是标准 PC 的核心特征。
 
 ### 5.4 分辨率提升
 
@@ -359,26 +368,38 @@ EXPAND 分裂时母体视野如何分配给子代：
 母体 Receptor: offset=O, length=L, stride=S
 
 分割策略（均匀二分）:
-  母体 → offset=O, length=L//2, stride=S//2    # 前半区域，分辨率翻倍
-  子代 → offset=O+L//2*S, length=L//2, stride=S//2  # 后半区域
+  情况 A (stride > 1):
+    母体 → offset=O, length=L//2, stride=max(S//2, 1)    # 前半区域，分辨率翻倍
+    子代 → offset=O+L//2*S, length=L//2, stride=max(S//2, 1)  # 后半区域
 
-约束: 不重叠、不遗漏
-特例: stride=1 时不再降低 stride，改为纯缩小 length
+  情况 B (stride = 1, 已是最高分辨率):
+    母体 → offset=O, length=L//2, stride=1    # 前半区域
+    子代 → offset=O+L//2, length=L-L//2, stride=1  # 后半区域（L-L//2 处理奇数）
+
+约束: 不重叠、不遗漏、stride ≥ 1
+终止条件: length=1 时不再 EXPAND（无法进一步分割）
 ```
 
 ### 5.8 DEEPEN 分裂的数据流方向
 
-DEEPEN 分裂产出的 child 工作在母体的 μ 空间上——child 是更高层的抽象：
+DEEPEN 分裂产出的 child 是母体之上的更高层抽象——child 以母体的 μ 作为 observation：
 ```
-数据流: observation → [母体推理→μ_parent] → [child推理→μ_child]
-child.observation = μ_parent (或其 pi_bandwidth 截断)
-child.W 预测 μ_parent (生成方向: μ_child → μ_parent 的预测)
+PC 层级关系:
+  child（更高层、更抽象） → 预测 → mother（更低层、更具体）
+
+数据流: observation → [母体推理→μ_mother] → [child 以 μ_mother 为 observation→μ_child]
+child.observation = μ_mother[:mother.pi_bandwidth]
+child.W: μ_child → 预测 μ_mother[:pi_bandwidth]  # 生成方向: 高→低
+child.ε = μ_mother[:pi_bandwidth] - child.W(μ_child)
 ```
 
+**命名说明**：此处 "child" 是代码中的命名（由母体分裂产生），不是 PC 层级中的"下级"。在 PC 层级意义上，child 实际是母体的上层。母体分裂后成为 `child.children[0]`，child 成为 `mother.parent`。
+
 与 COORDINATE 的区别：
-- DEEPEN：单个母体深化自身，child 是母体的"精细层"
-- COORDINATE：多个 peer 的协调者，parent 是群体的"抽象层"
-- 两者数据流方向相同（高层 μ 预测低层），但触发条件和规模不同
+- DEEPEN：单个母体纵向加深，child 是母体表征空间的上层抽象
+- COORDINATE：多个 peer 横向汇聚，parent 是群体活动模式的抽象
+- 两者的 PC 数据流方向一致（高层 μ 预测低层 μ），但触发条件和规模不同
+- DEEPEN 的 child 只有一个 children（母体）；COORDINATE 的 parent 有多个 children
 
 ### 5.9 生长约束
 
@@ -567,9 +588,12 @@ Step 3 — 双向误差:
   ε_ab = μ_b_pub - pred_ab    # A 对 B 的预测误差（A 未知的 B 的信息）
   ε_ba = μ_a_pub - pred_ba    # B 对 A 的预测误差（B 未知的 A 的信息）
 
-Step 4 — 双向融合:
-  μ_a += coupling · ε_ab      # A 用"自己不了解的 B 的信息"修正
-  μ_b += coupling · ε_ba      # B 用"自己不了解的 A 的信息"修正
+Step 4 — 双向融合（仅修改公开维度）:
+  bw = link.genome.bandwidth
+  μ_a[:bw] += coupling · ε_ba  # A 的公开部分用 B 对 A 的预测误差修正
+  μ_b[:bw] += coupling · ε_ab  # B 的公开部分用 A 对 B 的预测误差修正
+  # 注: ε_ba 维度 = bw = μ[:bw] 维度，严格对齐
+  # μ 的私有部分 μ[bw:] 不受 Link 影响
 ```
 
 通信量自适应：环境稳定 → 互相预测准确 → ε 小 → 几乎不传；环境突变 → ε 大 → 大量交换。
@@ -615,32 +639,40 @@ Phase 5: 结构决策 — 生长/冻结/淘汰
 
 ```
 for t in range(max_inference_steps):
+    # === Jacobi 语义：所有 Cell 基于上一步的 μ 计算，写入新 μ ===
+    μ_old = {cell: cell.μ.clone() for cell in all_cells}
+
     # 所有 Cell 同时执行一步推理（可并行）
     for cell in all_cells:
         if cell.is_leaf():
             cell.observation = cell.receptor.extract(obs)
         else:
-            # 协调者的 observation = 子 Cell 的 μ 拼接
-            cell.observation = concat([c.μ[:π] for c in cell.children])
+            # 协调者的 observation = 子 Cell 上一步的 μ 拼接（读旧值）
+            cell.observation = concat([μ_old[c][:π] for c in cell.children])
 
-        prediction = cell.W(cell.μ)
+        prediction = cell.W(μ_old[cell])       # 基于旧 μ 计算预测
         cell.ε = cell.observation - prediction
 
         # μ 更新：平衡来自下层误差和上层误差
-        bottom_up = cell.W.T @ cell.ε              # 来自本层预测误差
+        bottom_up = cell.W.T @ cell.ε           # 来自本层预测误差
         top_down = 0
         if cell.parent:
-            top_down = parent_link.top_down_grad()   # 来自上层的误差信号
-        cell.μ += α · (bottom_up - top_down)
+            # 上层对本 Cell 的预测误差反传（基于上层旧 μ 计算）
+            parent = cell.parent
+            ε_parent = parent.ε  # 上层本轮计算的误差
+            top_down = parent.W.T_slice(cell) @ ε_parent  # 上层 W 中对应本 Cell 部分的转置
+        cell.μ = μ_old[cell] + α · (bottom_up - top_down)
 
-    # 同级 peer Link 交换（可并行）
+    # 同级 peer Link 交换（可并行，同样使用 μ_old）
     for link in all_peer_links:
-        link.exchange()
+        link.exchange(μ_old)
 
     # 检查收敛（可选提前终止）
     if all_converged():
         break
 ```
+
+**Jacobi 迭代语义**：每一推理步中，所有 Cell 读取上一步的 μ_old 进行计算，同时写入新的 μ。这避免了更新顺序依赖——无论 Cell 的遍历顺序如何，结果一致。实现时只需在每步开始时缓存 μ 快照。
 
 这是标准 PC 的同步推理方案——信息同时自底向上和自顶向下流动，在全局收敛时所有层级的 μ 和 ε 同时稳定。
 
