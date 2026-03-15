@@ -30,3 +30,37 @@ def test_experiment_result():
         cell_count=1, duration_seconds=10.0,
     )
     assert r.test_accuracy == 48.0
+
+
+def test_runner_run_synthetic():
+    """用合成数据跑一个极简实验，验证 run() 返回正确结构"""
+    from experiments.runner import ExperimentRunner
+    cfg = ExperimentConfig(
+        name="synthetic_test",
+        width=16,
+        epochs=1,
+        steps_per_epoch=10,
+        test_samples=5,
+        test_inference_steps=5,
+    )
+    runner = ExperimentRunner(synthetic=True)
+    result = runner.run(cfg)
+    assert isinstance(result, ExperimentResult)
+    assert len(result.epoch_metrics) == 1
+    assert result.epoch_metrics[0].epoch == 0
+    assert 0 <= result.test_accuracy <= 100
+    assert 0 <= result.train_accuracy <= 100
+    assert result.cell_count >= 1
+    assert result.duration_seconds >= 0
+
+
+def test_runner_config_mapping():
+    """验证 ExperimentConfig 正确映射到 Genome + SystemConfig"""
+    from experiments.runner import ExperimentRunner
+    runner = ExperimentRunner(synthetic=True)
+    cfg = ExperimentConfig(name="map_test", width=64, lr=0.01, inference_steps=10)
+    genome, sys_config = runner._build(cfg)
+    assert genome.width == 64
+    assert genome.lr == 0.01
+    assert genome.inference_steps == 10
+    assert sys_config.max_inference_steps == 10
