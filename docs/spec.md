@@ -35,8 +35,8 @@
 ```
 Cell {
     # === 计算核心（标准预测编码）===
-    μ: Tensor                    # 激活状态（推理时迭代调整）
-    W: GenerativeModel           # 生成模型（结构由 genome 决定）
+    pc_layers: list[PCLayer]     # 分层 PC 单元栈（每层持有 Wₙ, μₙ, εₙ）
+    # 对外接口: cell.mu → 最高层 μ, cell.epsilon → 最底层 ε
 
     # === 可演化基因组 ===
     genome: Genome               # 结构 + 参数的完整描述
@@ -264,10 +264,10 @@ Layer n 的激活更新: μₙ ← μₙ + α · (Wₙᵀ · εₙ - εₙ₊₁
 
 对非线性层（Conv, Attention），`Wₙᵀ · εₙ` 替换为对应算子的转置操作或 autograd fallback。
 
-**与 §10.1.1 层级推理的关系**：本节描述的是单个 Cell **内部** W 为多层时的局部学习规则（Phase 3 学习阶段使用）。§10.1.1 描述的是多个 Cell 之间的层级推理（Phase 2 推理阶段）。两者的区分：
-- `cell.W(μ)` 在 §10.1.1 中是一次前向传播（nn.Sequential 的 forward），不涉及内部迭代
-- 本节的多层局部学习在 Phase 3 执行：对 W 中每一层分别计算局部 εₙ 和 ΔWₙ
-- 推理阶段（Phase 2）的迭代发生在 Cell 之间；学习阶段（Phase 3）的局部更新发生在 Cell 内部
+**与 §10.1.1 层级推理的关系**：本节的分层 PC 公式同时用于推理和学习：
+- **推理阶段（Phase 2）**：Cell 之间的迭代由 System 协调（§10.1.1），Cell 内部的逐层 μₙ 迭代由 PCLayer 执行
+- **学习阶段（Phase 3）**：Cell 内部的逐层 Hebbian 更新 ΔWₙ = lr · εₙ · μₙᵀ 由 PCLayer 执行
+- 两者都是局部操作，推理更新 μ，学习更新 W
 
 ### 4.4 冻结后的行为
 
@@ -292,7 +292,12 @@ Layer n 的激活更新: μₙ ← μₙ + α · (Wₙᵀ · εₙ - εₙ₊₁
 - 触发：**收敛后 ε** 的时间方差持续高于阈值（非 μ 方差，排除推理未收敛的混淆）
 - 含义：信息太多太杂，一个 Cell 处理不了
 - 动作：分裂出同级 peer，分担输入空间
-- 阈值：自适应策略，warmup 期统计基线 + Z·σ
+- 阈值：自适应 Z·σ 策略（替代硬编码阈值）：
+  - **Warmup 期**：Cell 创建后，当 error_history 积累 ≥ 20 步时开始每步收集最近 20 步的误差方差样本
+  - **Warmup 结束条件**（同时满足）：(1) 已收集 ≥ `expand_warmup_min`（默认 50）个方差样本；(2) 最近 10 个方差样本的 CV（std/mean）< 0.2；(3) fallback: 方差均值 < 1e-6 时直接认为趋稳
+  - **基线计算**：warmup 结束时，baseline_mean = mean(方差样本)，baseline_std = std(方差样本)
+  - **触发判定**：recent_variance > baseline_mean + Z · baseline_std（Z = `expand_z_threshold`，默认 2.0）
+  - Warmup 期间不触发 EXPAND；每个 Cell 根据自身误差历史独立建立基线
 
 **DEEPEN（纵向加深）**：
 - 触发：ε 平台期（不再下降但仍较高）
@@ -622,6 +627,22 @@ Step 4 — 双向融合（仅修改公开维度）:
 
 通信量自适应：环境稳定 → 互相预测准确 → ε 小 → 几乎不传；环境突变 → ε 大 → 大量交换。
 
+**推理与学习的分离**：
+
+Link 的操作在 System.step() 中分两阶段调用：
+- **Phase 2C（推理）**：`exchange(mu_a, mu_b)` — 双向预测 + 误差修正 μ，不更新 W_ab/W_ba 权重
+- **Phase 3（学习）**：`learn(mu_a, mu_b, lr)` — 仅更新 W_ab/W_ba 权重（Hebbian），不修改 μ
+
+```
+learn(mu_a, mu_b, lr):
+    pred_ab = W_ab(mu_a)
+    pred_ba = W_ba(mu_b)
+    eps_ab = mu_b - pred_ab
+    eps_ba = mu_a - pred_ba
+    ΔW_ab = lr · eps_ab · mu_aᵀ
+    ΔW_ba = lr · eps_ba · mu_bᵀ
+```
+
 ### 9.3 连接生命周期
 
 - **诞生**：分裂时自动建立；协调者涌现时建立
@@ -662,47 +683,82 @@ Phase 5: 结构决策 — 生长/冻结/淘汰
 
 ### 10.1.1 Phase 2 层级推理的详细说明
 
-**与 Rao & Ballard 一致**：所有层级同步迭代推理，而非先自底向上再自顶向下。每一推理步中：
+系统支持两种推理模式，通过 `config.inference_mode` 切换：
+
+**模式 A: Jacobi（默认，确定性）**
+
+与 Rao & Ballard 一致：所有层级同步迭代推理，μ_old 快照保证顺序无关。
 
 ```
 for t in range(max_inference_steps):
-    # === Jacobi 语义：两阶段保证顺序无关 ===
-    μ_old = {cell: cell.μ.clone() for cell in all_cells}
+    # 快照所有 Cell 的最高层 μ（Jacobi 语义）
+    μ_old = {cell: cell.mu.clone() for cell in all_cells}
+    # 注: Jacobi 快照仅覆盖 Cell 对外可见的最高层 μ。
+    # 内部 PCLayer 中间层 μ 不快照——对其他 Cell 不可见，不影响顺序无关性。
 
-    # --- Phase A: 计算所有 ε（仅读 μ_old，顺序无关）---
+    # --- Phase A: 设置 observation + 计算所有 ε ---
     for cell in all_cells:
-        if cell.is_leaf():
-            cell.observation = cell.receptor.extract(obs)
-        else:
-            cell.observation = concat([μ_old[c][:π] for c in cell.children])
-        prediction = cell.W(μ_old[cell])
-        cell.ε = cell.observation - prediction
+        if cell.receptor is not None:  # 叶子 Cell
+            cell._observation = cell.receptor.extract(obs)
+        elif cell.children:  # 协调者 Cell
+            cell._observation = concat([μ_old[c][:π] for c in cell.children])
+        cell.compute_all_epsilons()  # 内部 PCLayer 逐层计算 εₙ
 
-    # --- Phase B: 更新所有 μ（读 μ_old 和已计算的 ε，顺序无关）---
+    # --- Phase B: 更新所有 μ ---
     for cell in all_cells:
-        α = cell.genome.inference_alpha
-        bottom_up = cell.W.T @ cell.ε       # ∂L_self/∂μ 的负数
-        top_down = zeros(cell.genome.width)
+        top_down = None
         if cell.parent:
             parent = cell.parent
             bw = cell.genome.pi_bandwidth
-            offset_i = parent.child_offset(cell)  # cell 在 parent.observation 中的起始位
-            # μ[:bw] 直接出现在 parent.ε 中（非通过 parent.W），梯度无 W 因子
-            top_down[:bw] = parent.ε[offset_i : offset_i + bw]
-        cell.μ = μ_old[cell] + α · (bottom_up - top_down)
+            offset_i = parent.child_offset(cell)
+            top_down = zeros(cell.genome.width)
+            top_down[:bw] = parent.epsilon[offset_i : offset_i + bw]
+        cell.mu = μ_old[cell]  # 恢复为快照值
+        cell.update_all_mus(top_down=top_down)  # 内部 PCLayer 逐层更新 μₙ
 
     # --- Phase C: 同级 peer Link 交换（读 μ_old，顺序无关）---
-    for link in all_peer_links:
-        link.exchange(μ_old)
+    for link, cell_a, cell_b in link_endpoints:
+        bw = link.genome.bandwidth
+        mu_a_new, mu_b_new = link.exchange(μ_old[cell_a], μ_old[cell_b])
+        cell_a.mu[:bw] = mu_a_new[:bw]
+        cell_b.mu[:bw] = mu_b_new[:bw]
 
-    # 收敛判定: max(||cell.μ - μ_old[cell]|| for all cells) < convergence_threshold
-    if all_converged():
+    # 收敛判定
+    max_change = max(||cell.mu - μ_old[cell]|| for cell in all_cells)
+    if max_change < convergence_threshold:
         break
 ```
 
-**per-Cell 推理步数**：全局循环上限为 `config.max_inference_steps`（默认 50）。每个 Cell 在前 `cell.genome.inference_steps` 步参与 μ 更新，之后标记为已收敛（μ 不再变化，但 ε 仍计算以供 parent 使用）。`genome.inference_steps` 进入 FM 能量公式（§6.1），演化压力驱动其最小化。
+**模式 B: Autonomous（异步，硬件友好）**
 
-**Jacobi 迭代语义**：每一推理步分为 Phase A（计算所有 ε）和 Phase B（更新所有 μ），两阶段都只读 μ_old，保证与遍历顺序无关。实现时只需在每步开始时缓存 μ 快照。
+每个 Cell 独立运行完整推理循环（`cell.infer()`），无全局同步屏障。面向可重构芯片场景——每个 Cell 是独立处理单元，Link 是点对点通信。
+
+```
+# 每个 Cell 独立推理
+for cell in all_cells:
+    if cell.receptor is not None:  # 叶子 Cell
+        cell.infer(obs, steps=cell.genome.inference_steps)
+    elif cell.children:  # 协调者 Cell
+        child_obs = concat([c.public_mu() for c in cell.children])
+        cell.infer(observation=child_obs, steps=cell.genome.inference_steps)
+
+# 推理后一次 peer 交换（用当前 μ，非快照）
+for link, cell_a, cell_b in link_endpoints:
+    bw = link.genome.bandwidth
+    mu_a_new, mu_b_new = link.exchange(cell_a.mu, cell_b.mu)
+    cell_a.mu[:bw] = mu_a_new[:bw]
+    cell_b.mu[:bw] = mu_b_new[:bw]
+```
+
+**Cell 单步原语**：Cell 提供两个单步原语供 Jacobi 模式调用：
+- `compute_all_epsilons()` — 内部 PCLayer 逐层计算 εₙ = μₙ₋₁ - Wₙ(μₙ)
+- `update_all_mus(top_down)` — 内部 PCLayer 逐层更新 μₙ ← μₙ + α·(Wₙᵀ·εₙ - εₙ₊₁)
+
+Autonomous 模式使用 `cell.infer()` 完整循环（内部调用同一对原语）。两种模式共享相同的 PCLayer 逐层计算逻辑。
+
+**对比实验价值**：同一数据、同一 SEED_GENOME，切换 `inference_mode` 即可对比收敛速度和精度。若结果接近 → 验证异步迭代收敛，为后续芯片设计提供数据支撑。
+
+**per-Cell 推理步数**：Jacobi 模式全局循环上限为 `config.max_inference_steps`（默认 50）。每个 Cell 在前 `cell.genome.inference_steps` 步参与 μ 更新，之后标记为已收敛（μ 不再变化，但 ε 仍计算以供 parent 使用）。`genome.inference_steps` 进入 FM 能量公式（§6.1），演化压力驱动其最小化。
 
 **child_offset 操作定义**：`parent.child_offset(cell_i) = sum(children[j].pi_bandwidth for j < i)`，即 cell_i 在 parent.observation 拼接向量中的起始偏移。
 
@@ -785,14 +841,21 @@ class SystemConfig:
     archive_enabled: bool = True
     max_cells: int = 1000
     max_depth: int = 10
-    max_inference_steps: int = 50
     min_pi_bandwidth: int = 2
     max_pi_bandwidth: int = 256
     recycle_patience: int = 100
-    convergence_threshold: float = 1e-3
     coordinate_check_interval: int = 50
     library_max_size: int = 500
     available_operators: list[str] = ["linear", "conv1d", "conv2d", "attention"]
+
+    # === 推理控制 ===
+    inference_mode: str = "jacobi"          # "jacobi" | "autonomous"（见 §10.1.1）
+    max_inference_steps: int = 50           # 全局推理步数上限（jacobi 模式）
+    convergence_threshold: float = 1e-3     # 收敛判定阈值
+
+    # === EXPAND 自适应阈值（见 §5.1）===
+    expand_warmup_min: int = 50             # warmup 最少方差样本数
+    expand_z_threshold: float = 2.0         # Z 值（越大越保守）
 ```
 
 ### 12.3 参数演化路径
