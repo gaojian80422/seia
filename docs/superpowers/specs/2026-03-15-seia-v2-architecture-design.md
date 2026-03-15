@@ -251,6 +251,11 @@ Layer n 的激活更新: μₙ ← μₙ + α · (Wₙᵀ · εₙ - Wₙ₊₁�
 
 对非线性层（Conv, Attention），`Wₙᵀ · εₙ` 替换为对应算子的转置操作或 autograd fallback。
 
+**与 §10.1.1 层级推理的关系**：本节描述的是单个 Cell **内部** W 为多层时的局部学习规则（Phase 3 学习阶段使用）。§10.1.1 描述的是多个 Cell 之间的层级推理（Phase 2 推理阶段）。两者的区分：
+- `cell.W(μ)` 在 §10.1.1 中是一次前向传播（nn.Sequential 的 forward），不涉及内部迭代
+- 本节的多层局部学习在 Phase 3 执行：对 W 中每一层分别计算局部 εₙ 和 ΔWₙ
+- 推理阶段（Phase 2）的迭代发生在 Cell 之间；学习阶段（Phase 3）的局部更新发生在 Cell 内部
+
 ### 4.4 冻结后的行为
 
 - ACTIVE：推理 ✓ + 学习 ✓ + 元学习 ✓
@@ -282,7 +287,7 @@ Layer n 的激活更新: μₙ ← μₙ + α · (Wₙᵀ · εₙ - Wₙ₊₁�
 - 动作：分裂出 child，在 μ 空间做更精细建模
 
 **COORDINATE（协调涌现）**：
-- 触发：多个 peer Cell 的 μ 出现稳定相关性（详见 §5.6 检测算法）
+- 触发：多个 peer Cell 的 μ 出现稳定相关性（详见 §5.5 检测算法）
 - 含义：这群 Cell 之间有规律可抽取
 - 动作：涌现上层 parent Cell，以 peer 们的 μ 为输入
 
@@ -320,7 +325,7 @@ Layer n 的激活更新: μₙ ← μₙ + α · (Wₙᵀ · εₙ - Wₙ₊₁�
      集体覆盖的空间分辨率随扩展提升
 ```
 
-### 5.6 COORDINATE 检测算法
+### 5.5 COORDINATE 检测算法
 
 协调者涌现是系统从扁平结构长出层级的唯一途径，定义清晰的检测算法：
 
@@ -360,7 +365,7 @@ coordinator.genome.layers = [LayerGene("linear",
 coordinator.receptor = None  # 协调者无感受器，输入来自子 Cell
 ```
 
-### 5.7 EXPAND 分裂时的感受器分割
+### 5.6 EXPAND 分裂时的感受器分割
 
 EXPAND 分裂时母体视野如何分配给子代：
 
@@ -380,7 +385,7 @@ EXPAND 分裂时母体视野如何分配给子代：
 终止条件: length=1 时不再 EXPAND（无法进一步分割）
 ```
 
-### 5.8 DEEPEN 分裂的数据流方向
+### 5.7 DEEPEN 分裂的数据流方向
 
 DEEPEN 分裂产出的 child 是母体之上的更高层抽象——child 以母体的 μ 作为 observation：
 ```
@@ -401,7 +406,7 @@ child.ε = μ_mother[:pi_bandwidth] - child.W(μ_child)
 - 两者的 PC 数据流方向一致（高层 μ 预测低层 μ），但触发条件和规模不同
 - DEEPEN 的 child 只有一个 children（母体）；COORDINATE 的 parent 有多个 children
 
-### 5.9 生长约束
+### 5.8 生长约束
 
 - FM 余额必须充足才能分裂
 - 总节点数可选设上限
@@ -482,7 +487,7 @@ MetaSignals {
 ```
 时刻 t: 产生调整，预测 "调整后 ε 应下降 δ_predicted"
 时刻 t+k: 观察 δ_actual，元预测误差 = δ_actual - δ_predicted
-更新: Δmeta_W = -meta_lr · 元预测误差 · signalsᵀ
+更新: Δmeta_W = +meta_lr · 元预测误差 · signalsᵀ   # 正号，与 §4.1 PC 约定一致
 ```
 
 ### 7.5 四个时间尺度
@@ -613,9 +618,12 @@ Step 4 — 双向融合（仅修改公开维度）:
 
 ### 9.5 带宽约束
 
-- 同级 peer：`min(A.pi_bandwidth, B.pi_bandwidth)` 全带宽
-- parent-child：同上
-- 长程连接：带宽减半（长距离传输成本高）
+Link 创建时，`link.genome.bandwidth` 初始化为：
+- 同级 peer：`min(A.pi_bandwidth, B.pi_bandwidth)`
+- parent-child：`min(parent.pi_bandwidth, child.pi_bandwidth)`
+- 长程连接：`min(A.pi_bandwidth, B.pi_bandwidth) // 2`（长距离成本高）
+
+**不变式**：`link.genome.bandwidth <= min(A.pi_bandwidth, B.pi_bandwidth)` 始终成立。Link bandwidth 可通过变异演化，但 clamp 到不超过两端 Cell 的 pi_bandwidth（确保不读入私有维度）。当端点 Cell 的 pi_bandwidth 因演化缩小时，Link bandwidth 同步 clamp。
 
 连接成本计入 FM：`link_fm = (benefit_a + benefit_b) / link_energy`
 
@@ -639,40 +647,41 @@ Phase 5: 结构决策 — 生长/冻结/淘汰
 
 ```
 for t in range(max_inference_steps):
-    # === Jacobi 语义：所有 Cell 基于上一步的 μ 计算，写入新 μ ===
+    # === Jacobi 语义：两阶段保证顺序无关 ===
     μ_old = {cell: cell.μ.clone() for cell in all_cells}
 
-    # 所有 Cell 同时执行一步推理（可并行）
+    # --- Phase A: 计算所有 ε（仅读 μ_old，顺序无关）---
     for cell in all_cells:
         if cell.is_leaf():
             cell.observation = cell.receptor.extract(obs)
         else:
-            # 协调者的 observation = 子 Cell 上一步的 μ 拼接（读旧值）
             cell.observation = concat([μ_old[c][:π] for c in cell.children])
-
-        prediction = cell.W(μ_old[cell])       # 基于旧 μ 计算预测
+        prediction = cell.W(μ_old[cell])
         cell.ε = cell.observation - prediction
 
-        # μ 更新：平衡来自下层误差和上层误差
-        bottom_up = cell.W.T @ cell.ε           # 来自本层预测误差
+    # --- Phase B: 更新所有 μ（读 μ_old 和已计算的 ε，顺序无关）---
+    for cell in all_cells:
+        bottom_up = cell.W.T @ cell.ε
         top_down = 0
         if cell.parent:
-            # 上层对本 Cell 的预测误差反传（基于上层旧 μ 计算）
             parent = cell.parent
-            ε_parent = parent.ε  # 上层本轮计算的误差
-            top_down = parent.W.T_slice(cell) @ ε_parent  # 上层 W 中对应本 Cell 部分的转置
+            # W.T_slice: 上层 W 输出中对应本 Cell 部分的转置
+            # 若 parent.W 是 Linear(width, sum_bw)，child_i 对应输出的 [offset_i : offset_i+bw_i]
+            # W.T_slice(child_i) = parent.W.weight[offset_i:offset_i+bw_i, :].T
+            top_down = parent.W.T_slice(cell) @ parent.ε
         cell.μ = μ_old[cell] + α · (bottom_up - top_down)
 
-    # 同级 peer Link 交换（可并行，同样使用 μ_old）
+    # --- Phase C: 同级 peer Link 交换（读 μ_old，顺序无关）---
     for link in all_peer_links:
         link.exchange(μ_old)
 
-    # 检查收敛（可选提前终止）
     if all_converged():
         break
 ```
 
-**Jacobi 迭代语义**：每一推理步中，所有 Cell 读取上一步的 μ_old 进行计算，同时写入新的 μ。这避免了更新顺序依赖——无论 Cell 的遍历顺序如何，结果一致。实现时只需在每步开始时缓存 μ 快照。
+**Jacobi 迭代语义**：每一推理步分为 Phase A（计算所有 ε）和 Phase B（更新所有 μ），两阶段都只读 μ_old，保证与遍历顺序无关。实现时只需在每步开始时缓存 μ 快照。
+
+**W.T_slice 操作定义**：对协调者 Cell，其 W 的输出维度 = sum(child.pi_bandwidth for child in children)。`W.T_slice(child_i)` 提取 W 的权重矩阵中对应第 i 个 child 的行，然后转置。对 Linear 层：`W.weight[offset_i : offset_i + bw_i, :].T`，其中 `offset_i = sum(children[j].pi_bandwidth for j < i)`。对非 Linear 算子，使用 autograd fallback。
 
 这是标准 PC 的同步推理方案——信息同时自底向上和自顶向下流动，在全局收敛时所有层级的 μ 和 ε 同时稳定。
 
