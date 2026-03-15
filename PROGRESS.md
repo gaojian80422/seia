@@ -1,10 +1,10 @@
 # SEIA 项目进度
 
 ## 当前阶段
-**Step 31 完成**。v2 分层 PC 重构 + v1→v2 清理 + MNIST 验证。
+**对抗双路径集成完成**。v2 架构新增 AdversarialWrapper 结构修饰符。
 
 ## 当前状态
-PCLayer Hebbian 学习验证通过，MNIST 测试 60.5%（较重构前 +15.5%），泛化大幅提升（训练-测试 gap 0.6%）。94 测试通过。
+对抗双路径作为可演化结构修饰符集成完成。LayerGene.adversarial 控制，build/PCLayer/变异全链路支持。120 测试通过。
 
 ## 下一步
 - 提升 MNIST 准确率至 ≥80%：增大 width / 启用 EXPAND 生长 / 多层 Cell / 组合实验
@@ -22,3 +22,4 @@ PCLayer Hebbian 学习验证通过，MNIST 测试 60.5%（较重构前 +15.5%）
 - [x] v2 分层 PC 重构：PCLayer + 双模式推理 + Link 集成 + 自适应 EXPAND / 94 测试通过（2026-03-15）
 - [x] v1→v2 清理：旧实验归档 + pytest.ini 配置（2026-03-15）
 - [x] Step 31 MNIST 验证：测试 60.5%（+15.5%），泛化 gap 从 20.8%→0.6%（2026-03-15）
+- [x] 对抗双路径集成：AdversarialWrapper + LayerGene 扩展 + PCLayer 适配 + toggle_adversarial 变异 / 120 测试通过（2026-03-15）
