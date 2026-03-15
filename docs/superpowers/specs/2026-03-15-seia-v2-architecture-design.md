@@ -104,7 +104,14 @@ LayerGene {
 
 ### 3.2 维度推断规则
 
-生成模型 W 的输入是 μ（genome.width 维），输出必须等于 observation 维度（由 Receptor 提取的数据长度决定）。维度链推断规则：
+生成模型 W 的输入是 μ（genome.width 维），输出必须等于 observation 维度（obs_dim）。obs_dim 的确定规则：
+```
+叶子 Cell: obs_dim = receptor.output_dim（= receptor.length）
+协调者 Cell: obs_dim = sum(child.pi_bandwidth for child in children)
+DEEPEN child: obs_dim = mother.pi_bandwidth
+```
+
+维度链推断规则：
 
 ```
 单层: layers[0].in_features = genome.width
@@ -190,7 +197,7 @@ SEED_GENOME = Genome(
   for t in range(inference_steps):
       prediction = W(μ)
       ε = observation - prediction
-      μ ← μ + α · ∂εᵀε/∂μ          # 注: 使用 ½ε² 约定，梯度无系数 2
+      μ ← μ - α · ∂L/∂μ             # L = ½||ε||²，梯度下降
   输出: 收敛后的 μ 和 ε
 
 学习阶段（慢时间尺度）— 仅 ACTIVE 状态:
@@ -241,11 +248,15 @@ L = 0.5 * ((observation - W(μ)) ** 2).sum()
 
 Layer n 的局部误差: εₙ = μₙ₋₁ - Wₙ(μₙ)     # 对下层的预测偏差
 Layer n 的权重更新: ΔWₙ = lr · εₙ · μₙᵀ      # Hebbian: 后突触误差 × 前突触活动
-Layer n 的激活更新: μₙ ← μₙ + α · (Wₙᵀ · εₙ - Wₙ₊₁ᵀ · εₙ₊₁)  # 平衡上下两层误差
+Layer n 的激活更新: μₙ ← μₙ + α · (Wₙᵀ · εₙ - εₙ₊₁)  # 平衡上下两层误差
+  # 推导: μₙ 出现在两个误差中:
+  #   εₙ = μₙ₋₁ - Wₙ(μₙ)  → ∂Lₙ/∂μₙ = -Wₙᵀ·εₙ （通过 Wₙ）
+  #   εₙ₊₁ = μₙ - Wₙ₊₁(μₙ₊₁) → ∂Lₙ₊₁/∂μₙ = εₙ₊₁ （直接出现，无 W 因子）
+  # 梯度下降: μₙ ← μₙ - α·(∂Lₙ/∂μₙ + ∂Lₙ₊₁/∂μₙ) = μₙ + α·(Wₙᵀ·εₙ - εₙ₊₁)
 
 边界条件:
   底层 μ₀ = observation，固定不更新（由感受器提供，是外部事实）
-  顶层 μₙ 无上层误差: μₙ ← μₙ + α · Wₙᵀ · εₙ  （无 Wₙ₊₁ᵀ · εₙ₊₁ 项）
+  顶层 μₙ 无上层误差: μₙ ← μₙ + α · Wₙᵀ · εₙ  （无 εₙ₊₁ 项）
   若未来引入先验 prior: μₙ ← μₙ + α · (Wₙᵀ · εₙ - λ · (μₙ - prior))
 ```
 
@@ -374,14 +385,16 @@ EXPAND 分裂时母体视野如何分配给子代：
 
 分割策略（均匀二分）:
   情况 A (stride > 1):
-    母体 → offset=O, length=L//2, stride=max(S//2, 1)    # 前半区域，分辨率翻倍
-    子代 → offset=O+L//2*S, length=L//2, stride=max(S//2, 1)  # 后半区域
+    S_new = max(S//2, 1)
+    母体 → offset=O, length=L//2, stride=S_new              # 前半区域
+    子代 → offset=O+L//2*S_new, length=L//2, stride=S_new   # 后半区域（紧接母体末尾）
 
   情况 B (stride = 1, 已是最高分辨率):
     母体 → offset=O, length=L//2, stride=1    # 前半区域
     子代 → offset=O+L//2, length=L-L//2, stride=1  # 后半区域（L-L//2 处理奇数）
 
-约束: 不重叠、不遗漏、stride ≥ 1
+约束: 空间上连续不重叠、stride ≥ 1
+  注: 分裂后每个子代覆盖原始数据的子区域，分辨率可能提升（stride 减半）
 终止条件: length=1 时不再 EXPAND（无法进一步分割）
 ```
 
@@ -531,6 +544,10 @@ class Receptor:
     length: int      # 提取长度
     stride: int      # 采样步长（stride>1 = 降分辨率）
 
+    @property
+    def output_dim(self) -> int:
+        return self.length
+
     def extract(self, obs: ObservationFrame) -> torch.Tensor:
         indices = range(self.offset,
                        min(self.offset + self.length * self.stride, len(obs.raw)),
@@ -631,7 +648,7 @@ Link 创建时，`link.genome.bandwidth` 初始化为：
 
 ## 十、系统运行循环
 
-### 10.1 单步六阶段
+### 10.1 单步五阶段
 
 ```
 Phase 1: 感受 — 叶子 Cell 通过 Receptor 提取视野
@@ -661,27 +678,31 @@ for t in range(max_inference_steps):
 
     # --- Phase B: 更新所有 μ（读 μ_old 和已计算的 ε，顺序无关）---
     for cell in all_cells:
-        bottom_up = cell.W.T @ cell.ε
-        top_down = 0
+        α = cell.genome.inference_alpha
+        bottom_up = cell.W.T @ cell.ε       # ∂L_self/∂μ 的负数
+        top_down = zeros(cell.genome.width)
         if cell.parent:
             parent = cell.parent
-            # W.T_slice: 上层 W 输出中对应本 Cell 部分的转置
-            # 若 parent.W 是 Linear(width, sum_bw)，child_i 对应输出的 [offset_i : offset_i+bw_i]
-            # W.T_slice(child_i) = parent.W.weight[offset_i:offset_i+bw_i, :].T
-            top_down = parent.W.T_slice(cell) @ parent.ε
+            bw = cell.genome.pi_bandwidth
+            offset_i = parent.child_offset(cell)  # cell 在 parent.observation 中的起始位
+            # μ[:bw] 直接出现在 parent.ε 中（非通过 parent.W），梯度无 W 因子
+            top_down[:bw] = parent.ε[offset_i : offset_i + bw]
         cell.μ = μ_old[cell] + α · (bottom_up - top_down)
 
     # --- Phase C: 同级 peer Link 交换（读 μ_old，顺序无关）---
     for link in all_peer_links:
         link.exchange(μ_old)
 
+    # 收敛判定: max(||cell.μ - μ_old[cell]|| for all cells) < convergence_threshold
     if all_converged():
         break
 ```
 
+**per-Cell 推理步数**：全局循环上限为 `config.max_inference_steps`（默认 50）。每个 Cell 在前 `cell.genome.inference_steps` 步参与 μ 更新，之后标记为已收敛（μ 不再变化，但 ε 仍计算以供 parent 使用）。`genome.inference_steps` 进入 FM 能量公式（§6.1），演化压力驱动其最小化。
+
 **Jacobi 迭代语义**：每一推理步分为 Phase A（计算所有 ε）和 Phase B（更新所有 μ），两阶段都只读 μ_old，保证与遍历顺序无关。实现时只需在每步开始时缓存 μ 快照。
 
-**W.T_slice 操作定义**：对协调者 Cell，其 W 的输出维度 = sum(child.pi_bandwidth for child in children)。`W.T_slice(child_i)` 提取 W 的权重矩阵中对应第 i 个 child 的行，然后转置。对 Linear 层：`W.weight[offset_i : offset_i + bw_i, :].T`，其中 `offset_i = sum(children[j].pi_bandwidth for j < i)`。对非 Linear 算子，使用 autograd fallback。
+**child_offset 操作定义**：`parent.child_offset(cell_i) = sum(children[j].pi_bandwidth for j < i)`，即 cell_i 在 parent.observation 拼接向量中的起始偏移。
 
 这是标准 PC 的同步推理方案——信息同时自底向上和自顶向下流动，在全局收敛时所有层级的 μ 和 ε 同时稳定。
 
