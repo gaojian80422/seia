@@ -318,6 +318,7 @@ Layer n 的激活更新: μₙ ← μₙ + α · (Wₙᵀ · εₙ - εₙ₊₁
   - **基线计算**：warmup 结束时，baseline_mean = mean(方差样本)，baseline_std = std(方差样本)
   - **触发判定**：recent_variance > baseline_mean + Z · baseline_std（Z = `expand_z_threshold`，默认 2.0）
   - Warmup 期间不触发 EXPAND；每个 Cell 根据自身误差历史独立建立基线
+- 感受器下限保护：分裂前检查 `receptor.length >= 2 * min_receptor_length`，确保分裂后每个子代的感受野仍能承载有意义的特征。`min_receptor_length` 默认自适应：`max(obs_dim // 16, 4)`，可手动覆盖
 
 **DEEPEN（纵向加深）**：
 - 触发：ε 平台期（不再下降但仍较高）
@@ -481,6 +482,28 @@ Energy = W.param_count × genome.inference_steps
 | SI（结构健全度）| 冗余覆盖率 × 推理稳定性 | 淘汰决策 |
 | AP（适应潜力）| 新数据上的误差下降速率 | 环境漂移时的保留决策 |
 
+**SI 计算**：
+```
+SI = coverage × stability
+
+coverage = overlap_pixels_with_any_peer / receptor.length
+  # 该 Cell 感受野被其他 peer 覆盖的比例，高覆盖 = 可安全淘汰
+  # 无 peer 时 coverage = 0（不可淘汰）
+
+stability = 1 / (1 + mean(mu_change_history[-20:]))
+  # mu_change = ||mu_after - mu_before||，在每步推理结束后记录
+  # 稳定 Cell 的 mu 变化小 → stability 接近 1
+```
+
+**AP 计算**：
+```
+AP = -slope(error_history[-window:])
+  # 最近 window 步误差的线性回归斜率取负
+  # 正值 = 误差在下降 = 高适应潜力
+  # window 默认 20
+  # 注：当前复用训练误差历史，未来可引入 hold-out 样本评估泛化 AP
+```
+
 ### 6.3 竞争场景
 
 - **同级 peer 竞争**：FM 排名淘汰，SI/AP 保护有结构价值或高潜力的 Cell
@@ -490,13 +513,23 @@ Energy = W.param_count × genome.inference_steps
 ### 6.4 淘汰与回收
 
 ```
-FM > 0                        → KEEP
-FM ≤ 0 但 SI 高               → KEEP_REDUNDANCY
-FM ≤ 0 但 AP 高               → KEEP_POTENTIAL
-FM < 0 持续 N 步且 SI/AP 低   → RECYCLE
+FM > 0                                    → KEEP
+FM = 0（新生 Cell warmup 期）              → 保护，不参与淘汰判定
+FM ≤ 0 但 SI > si_threshold（默认 0.3）    → KEEP_REDUNDANCY
+FM ≤ 0 但 AP > ap_threshold（默认 0.01）   → KEEP_POTENTIAL
+FM < 0 持续 recycle_patience 步
+  且 SI ≤ si_threshold
+  且 AP ≤ ap_threshold                     → RECYCLE
 ```
 
-回收时：解除连接，子 Cell 重新挂载，FM 余额归还，冻结过的 genome 归档。
+淘汰判定始终执行，不受 max_cells 限制（达到上限时更应淘汰以回收资源）。
+
+回收操作：
+1. 解除 link_endpoints 中相关 Link 引用
+2. 子 Cell 重新挂载为无 parent 状态
+3. 冻结过的 genome 归档到算子库
+4. FM 余额归还（当前丢弃，未来可分配给 parent/peer）
+5. 从 cells 集合中移除
 
 ---
 
@@ -876,6 +909,14 @@ class SystemConfig:
     # === EXPAND 自适应阈值（见 §5.1）===
     expand_warmup_min: int = 50             # warmup 最少方差样本数
     expand_z_threshold: float = 2.0         # Z 值（越大越保守）
+    min_receptor_length: int = 0            # 感受器下限（0=自适应: max(obs_dim//16, 4)）
+
+    # === 淘汰阈值（见 §6.4）===
+    si_threshold: float = 0.3              # SI 保护阈值
+    ap_threshold: float = 0.01             # AP 保护阈值
+
+    # === 设备 ===
+    device: str = "auto"                   # "auto" | "cuda" | "cpu"
 ```
 
 ### 12.3 参数演化路径
