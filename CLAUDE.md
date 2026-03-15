@@ -4,21 +4,18 @@
 - 交互语言用中文
 - 除代码外其他用中文，文档，代码注释等
 
+## 任何时候忽略 `archive` 归档目录
+
 ## 分级
 - 从上到下为 principles.md → spec.md → 代码 → 测试实验
 - **上级中绝对要避免引入下级的内容，防止内容膨胀** 核心约束
-
-## Superpowers 优先级
-- 本文档定义**项目特有流程**（WHAT to do）
-- Superpowers skills 提供**通用工程方法**（HOW to do）
-- 冲突时以本文档为准（用户指令优先于 skill 默认行为）
 
 ## 工作流
 
 - 新会话先读 `PROGRESS.md`
 - 复杂任务使用 superpowers skills（brainstorming → writing-plans → executing-plans）
 - 重要发现立即写入 `devlog/stepN-findings.md`
-- Step 完成后更新 `PROGRESS.md` + 如有值得记录的方法论洞见，`devlog/methodology.md`
+- Step 完成后更新 `PROGRESS.md` + 如有值得记录的方法论洞见，简洁描述进入 `devlog/methodology.md`
 - findings 文件超过 20 个时，确认洞见已进 methodology.md 后清理旧文件
 
 ## 问题管理
@@ -52,6 +49,7 @@ PROGRESS.md 是状态快照，不是 devlog 副本。
 - `docs/spec.md` — 技术设计规格（是什么 & 怎么做）
 - `devlog/stepN-findings.md` — 各 Step 的实验发现与调试结论
 - `devlog/methodology.md` — 方法论洞见汇总
+- `archive` — 所有归档文件存放在此
 
 ## 开发环境
 - enable 脚本是 bash 格式，zsh 下不能直接 source，需用 bash -c 包裹
