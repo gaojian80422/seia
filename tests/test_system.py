@@ -580,3 +580,91 @@ class TestExpandStructuralMutation:
                     torch.stack([m_flat[:min_len], c_flat[:min_len]])
                 )[0, 1]
                 assert corr > 0.3, f"子代与母体权重相关性不足: corr={corr:.4f}"
+
+
+class TestLateralInhibition:
+    """侧向抑制 + 竞争区 — spec §10.1.2, §6.3"""
+
+    def test_find_competition_group(self):
+        """感受野重叠的 Cell 构成竞争区"""
+        from src.cell import Cell
+        from src.receptor import Receptor
+        from copy import deepcopy
+
+        system = System(obs_dim=64)
+        # cell_a: [0, 40)，cell_b: [20, 60)（重叠 20，占较短者 50%，> 0.3）
+        # cell_c: [55, 64)（与 cell_a 无重叠）
+        cell_a = Cell(genome=deepcopy(system.cells[0].genome), receptor=Receptor(0, 40, 1))
+        cell_b = Cell(genome=deepcopy(system.cells[0].genome), receptor=Receptor(20, 40, 1))
+        cell_c = Cell(genome=deepcopy(system.cells[0].genome), receptor=Receptor(55, 9, 1))
+        system.cells = [cell_a, cell_b, cell_c]
+
+        group = system._find_competition_group(cell_a)
+        assert cell_b in group, "重叠超过 30% 的 cell_b 应在竞争区内"
+        assert cell_c not in group, "不重叠的 cell_c 不应在竞争区内"
+
+    def test_lateral_inhibition_differentiates(self):
+        """侧向抑制后活跃 Cell 保持更高 mu"""
+        from src.cell import Cell
+        from src.receptor import Receptor
+        from copy import deepcopy
+
+        system = System(obs_dim=32)
+        cell_a = system.cells[0]
+        cell_b = Cell(genome=deepcopy(cell_a.genome), receptor=Receptor(0, 32, 1))
+        system.cells.append(cell_b)
+
+        # cell_a 活跃度更高
+        cell_a.pc_layers[0].mu = torch.ones(32) * 0.8
+        cell_b.pc_layers[0].mu = torch.ones(32) * 0.2
+
+        system._apply_lateral_inhibition([cell_a, cell_b])
+
+        # 活跃的 cell_a 应保持比 cell_b 更大的 mu
+        assert cell_a.mu.norm() > cell_b.mu.norm(), (
+            f"cell_a.norm={cell_a.mu.norm():.4f} 应大于 cell_b.norm={cell_b.mu.norm():.4f}"
+        )
+
+    def test_lateral_inhibition_zero_strength(self):
+        """inhibition_strength=0 时单 Cell 竞争区无影响"""
+        system = System(obs_dim=32)
+        cell = system.cells[0]
+        cell.genome.developmental.lateral_inhibition_strength = 0.0
+        cell.pc_layers[0].mu = torch.randn(32)
+        mu_before = cell.mu.clone()
+
+        # 单 Cell 竞争区（len==1）直接返回
+        system._apply_lateral_inhibition([cell])
+        assert torch.allclose(cell.mu, mu_before), "单 Cell 竞争区不应修改 mu"
+
+    def test_lateral_inhibition_integrated_in_step(self):
+        """侧向抑制集成到 step() 中：两个重叠 Cell 运行不崩溃"""
+        from src.cell import Cell
+        from src.receptor import Receptor
+        from copy import deepcopy
+
+        system = System(obs_dim=32, config=SystemConfig(device="cpu"))
+        cell_a = system.cells[0]
+        cell_b = Cell(genome=deepcopy(cell_a.genome), receptor=Receptor(0, 32, 1))
+        system.cells.append(cell_b)
+
+        # 运行多步，确保侧向抑制路径不崩溃
+        for t in range(10):
+            obs = ObservationFrame(raw=torch.randn(32), timestamp=t)
+            system.step(obs)
+        assert system.step_count == 10
+
+    def test_receptor_overlap_no_overlap(self):
+        """完全不重叠的感受野返回 0.0"""
+        from src.receptor import Receptor
+        r1 = Receptor(0, 10, 1)   # [0, 10)
+        r2 = Receptor(20, 10, 1)  # [20, 30)
+        assert System._receptor_overlap(r1, r2) == 0.0
+
+    def test_receptor_overlap_full_containment(self):
+        """小感受野完全包含在大感受野内，重叠度为 1.0"""
+        from src.receptor import Receptor
+        r1 = Receptor(0, 40, 1)   # [0, 40)
+        r2 = Receptor(10, 10, 1)  # [10, 20)（完全被 r1 包含）
+        overlap = System._receptor_overlap(r1, r2)
+        assert overlap == 1.0, f"完全包含应返回 1.0，实际 {overlap}"

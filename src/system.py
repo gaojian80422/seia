@@ -67,6 +67,17 @@ class System:
             change = (cell.mu - mu_before[id(cell)]).norm().item()
             cell.mu_change_history.append(change)
 
+        # Phase 2.5: 侧向抑制 — 推理完成后、学习前执行，不干扰 PC 收敛 — spec §10.1.2
+        processed = set()
+        for cell in self.cells:
+            if id(cell) in processed:
+                continue
+            group = self._find_competition_group(cell)
+            if len(group) > 1:
+                self._apply_lateral_inhibition(group)
+            for c in group:
+                processed.add(id(c))
+
         # Phase 3: 学习 — 所有 ACTIVE Cell + Link
         for cell in self.cells:
             if cell.state == CellState.ACTIVE:
@@ -300,6 +311,33 @@ class System:
                     # FM 非负，重置负步数计数
                     cell._negative_fm_steps = 0
 
+        # 竞争排名加速淘汰 — 竞争区内排名最末且 FM<0 的 Cell 额外累积负步数
+        processed_groups: set[int] = set()
+        for cell in list(self.cells):
+            if id(cell) in processed_groups:
+                continue
+            group = self._find_competition_group(cell)
+            if len(group) > 1:
+                # 计算每个 Cell 的 FM 并按降序排名
+                fms = []
+                for c in group:
+                    pc = sum(
+                        p.numel() for layer in c.pc_layers
+                        for p in (layer.W.parameters()
+                                  if hasattr(layer.W, 'parameters') else [])
+                    )
+                    fm_val = compute_fm(c.error_history, pc,
+                                       c.genome.inference_steps,
+                                       complexity_alpha=c.genome.developmental.complexity_alpha)
+                    fms.append((c, fm_val))
+                fms.sort(key=lambda x: x[1], reverse=True)
+                worst_cell, worst_fm = fms[-1]
+                # 排名最末且 FM<0，额外加速累积（仍在 ACTIVE/MARKED 阶段）
+                if worst_fm < 0 and worst_cell.state in (CellState.ACTIVE, CellState.MARKED):
+                    worst_cell._negative_fm_steps += 1
+            for c in group:
+                processed_groups.add(id(c))
+
         # 执行删除（始终保留至少 1 个 cell）
         for cell in cells_to_remove:
             if len(self.cells) > 1:
@@ -495,3 +533,64 @@ class System:
         """获取 root Cell 的当前预测重建"""
         root = self.cells[0]
         return root.predict()
+
+    # ── 侧向抑制 + 竞争区 ─────────────────────────────────────────────────────
+
+    def _find_competition_group(self, cell: Cell) -> list[Cell]:
+        """找到与 cell 感受野重叠的 Cell 集合 — spec §6.3
+
+        重叠度阈值 0.3：仅感受野交叉超过 30% 时才构成竞争关系。
+        """
+        group = [cell]
+        if cell.receptor is None:
+            return group
+        for other in self.cells:
+            if other is cell or other.receptor is None:
+                continue
+            overlap = self._receptor_overlap(cell.receptor, other.receptor)
+            if overlap > 0.3:
+                group.append(other)
+        return group
+
+    @staticmethod
+    def _receptor_overlap(r1: "Receptor", r2: "Receptor") -> float:
+        """计算两个 Receptor 的重叠度（0–1）
+
+        以较短感受野的覆盖长度为分母，确保小感受野落在大感受野内时返回 1.0。
+        """
+        # 各自的实际覆盖范围（闭区间端点）
+        r1_start = r1.offset
+        r1_end = r1.offset + r1.length * r1.stride
+        r2_start = r2.offset
+        r2_end = r2.offset + r2.length * r2.stride
+
+        overlap_start = max(r1_start, r2_start)
+        overlap_end = min(r1_end, r2_end)
+        overlap_length = max(0, overlap_end - overlap_start)
+
+        # 以较短感受野为基准归一化
+        min_length = min(r1_end - r1_start, r2_end - r2_start)
+        if min_length <= 0:
+            return 0.0
+        return overlap_length / min_length
+
+    def _apply_lateral_inhibition(self, group: list[Cell]):
+        """侧向抑制（除法归一化）— spec §10.1.2
+
+        在推理完成后执行，不干扰 PC 收敛。
+        活跃度高的 Cell 保留更多 mu，活跃度低的被抑制。
+        单 Cell 竞争区时直接返回（无抑制对象）。
+        """
+        if len(group) <= 1:
+            return
+
+        # 以各 Cell 最高层 mu 的 L2 范数作为活跃度指标
+        activities = [cell.mu.norm().item() for cell in group]
+        total = sum(activities) + 1e-8
+
+        for cell, act in zip(group, activities):
+            suppression = act / total  # 自身活跃度占比（越高越被保留）
+            s = cell.genome.developmental.lateral_inhibition_strength
+            # scale ∈ [0.3, 1.0]：s=0 时无影响（scale=1.0），s>0 时弱者被压缩
+            scale = max(0.3, (1 - s) + s * suppression)
+            cell.pc_layers[0].mu = cell.pc_layers[0].mu * scale
