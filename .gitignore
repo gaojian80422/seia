@@ -14,9 +14,11 @@ build/
 
 # 实验输出
 experiments/output/
-experiments/checkpoints/
 results/
 data/
+
+# Checkpoints（所有位置）
+**/checkpoints/
 
 # 对话导出
 exports/
