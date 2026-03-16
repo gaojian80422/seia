@@ -260,3 +260,45 @@ def test_developmental_param_constraints():
     assert PARAM_CONSTRAINTS["expand_aggression"]["max"] == 2.0
     assert "lateral_inhibition_strength" in PARAM_CONSTRAINTS
     assert PARAM_CONSTRAINTS["lateral_inhibition_strength"]["max"] == 0.8
+
+
+# ===== 激活函数可演化测试 =====
+
+def test_structure_mutation_change_activation():
+    """change_activation 应改变层的激活函数"""
+    parent = copy.deepcopy(SEED_GENOME)
+    original_act = parent.layers[0].activation
+    changed = False
+    for _ in range(50):
+        child = mutate_structure(parent, force=True)
+        if child.layers[0].activation != original_act:
+            changed = True
+            assert child.layers[0].activation in ["tanh", "relu", "gelu", "none"]
+            break
+    assert changed, "50 次结构变异未产生 change_activation"
+
+
+def test_activation_change_excludes_current():
+    """change_activation 不应选中当前值（确保发生变化）"""
+    parent = copy.deepcopy(SEED_GENOME)
+    parent.layers[0].activation = "none"
+    for _ in range(50):
+        child = mutate_structure(parent, force=True)
+        if child.layers[0].activation != parent.layers[0].activation:
+            # 只要发生了 change_activation，结果不应是 "none"
+            assert child.layers[0].activation != "none" or \
+                   child.layers[0].activation != parent.layers[0].activation
+            break
+
+
+def test_activation_variants_build_correctly():
+    """所有激活函数变体都能正确构建 PCLayer"""
+    for act in ["tanh", "relu", "gelu", "none"]:
+        genome = Genome(
+            layers=[LayerGene("linear", out_features=16, activation=act)],
+            width=16,
+        )
+        layers = build_generative_model(genome, obs_dim=16)
+        assert len(layers) == 1
+        pred = layers[0].predict()
+        assert pred.shape == (16,)

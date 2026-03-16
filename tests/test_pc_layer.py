@@ -245,18 +245,21 @@ class TestPCLayerGain:
         assert layer.gain == 1.0
 
     def test_gain_update_high_activity(self):
-        """活动度过高时 gain 应下调"""
+        """predict() 输出活动度过高时 gain 应下调"""
         layer = PCLayer(nn.Linear(8, 16), nn.Tanh(), 8, 16, "linear")
-        layer.mu = torch.ones(8) * 0.9
+        # 用大 mu 使 predict() 输出饱和（tanh → ±1，activity ≈ 1.0 > target=0.3）
+        layer.mu = torch.ones(8) * 10.0
         layer.update_gain(tau=50.0, target=0.3)
         assert layer.gain < 1.0
 
     def test_gain_update_low_activity(self):
-        """活动度过低时 gain 应上调"""
+        """predict() 输出活动度过低时 gain 应上调"""
         layer = PCLayer(nn.Linear(8, 16), nn.Tanh(), 8, 16, "linear")
-        layer.mu = torch.ones(8) * 0.01
+        # gain 很小时 predict() 输出接近 0（activity ≈ 0 < target=0.3）
+        layer.gain = 0.001
+        layer.mu = torch.ones(8) * 0.5
         layer.update_gain(tau=50.0, target=0.3)
-        assert layer.gain > 1.0
+        assert layer.gain > 0.001
 
     def test_gain_clamped(self):
         """gain 下界为 0.01，不能无限缩小"""

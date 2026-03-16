@@ -67,7 +67,7 @@ class Genome:
 
 # 种子基因组 — spec §3.5
 SEED_GENOME = Genome(
-    layers=[LayerGene("linear", out_features=32, activation="tanh")],
+    layers=[LayerGene("linear", out_features=32, activation="none")],
     width=32,
     pi_bandwidth=8,
     developmental=DevelopmentalGene(),
@@ -90,6 +90,8 @@ def build_generative_model(genome: Genome, obs_dim: int,
     activation_map = {
         "tanh": nn.Tanh, "relu": nn.ReLU, "gelu": nn.GELU,
     }
+    # 可演化激活函数候选 — spec §3.4
+    AVAILABLE_ACTIVATIONS = list(activation_map.keys()) + ["none"]
     pc_layers = []
     for gene in genes:
         entry = OPERATOR_REGISTRY[gene.operator]
@@ -217,7 +219,8 @@ def mutate_structure(parent: Genome, force: bool = False,
         return child
     if available_operators is None:
         available_operators = list(OPERATOR_REGISTRY.keys())
-    action = random.choice(["replace", "add", "remove", "toggle_adversarial"])
+    action = random.choice(["replace", "add", "remove", "toggle_adversarial",
+                             "change_activation"])
     if action == "replace" and available_operators:
         idx = random.randrange(len(child.layers))
         new_op = random.choice(available_operators)
@@ -245,4 +248,10 @@ def mutate_structure(parent: Genome, force: bool = False,
                 "adv_lr_scale",
                 0.1 * (1 + random.gauss(0, 0.1)),
             )
+    elif action == "change_activation":
+        available = ["tanh", "relu", "gelu", "none"]
+        idx = random.randrange(len(child.layers))
+        # 排除当前值，确保发生变化
+        others = [a for a in available if a != child.layers[idx].activation]
+        child.layers[idx].activation = random.choice(others)
     return child

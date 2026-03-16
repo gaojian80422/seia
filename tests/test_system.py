@@ -81,7 +81,8 @@ class TestDualModeInference:
         err_a = sys_a.cells[0].epsilon.norm().item()
 
         # 两者误差量级应相近（不要求精确相等，因推理步数/模式不同）
-        assert abs(err_j - err_a) / max(err_j, err_a, 1e-6) < 0.5
+        # activation=none 时 autonomous 收敛更快（无 tanh 阻尼），容差放宽
+        assert abs(err_j - err_a) / max(err_j, err_a, 1e-6) < 0.7
 
 
 class TestLinkIntegration:

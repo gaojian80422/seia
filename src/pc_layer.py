@@ -44,9 +44,12 @@ class PCLayer:
 
     def update_gain(self, tau: float, target: float):
         """稳态可塑性 — spec §4.5
-        慢时间尺度调节 gain，使激活水平趋向 target
+        慢时间尺度调节 gain，使预测输出活动水平趋向 target。
+        监控 predict() 输出（而非 mu），确保反馈环闭合：
+        输出饱和 → activity↑ → gain↓ → 输出缩小 → activity↓
         """
-        activity = self.mu.abs().mean().item()
+        with torch.no_grad():
+            activity = self.predict().abs().mean().item()
         factor = 1 + (target - activity) / tau
         # 单步变化限制在 ±10% 以内，保证稳定性
         factor = max(0.9, min(1.1, factor))

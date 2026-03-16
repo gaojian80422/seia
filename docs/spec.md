@@ -25,7 +25,7 @@
 | 8 | 元学习 | 带元学习但可通过配置关闭，形成对照实验 |
 | 9 | 结构搜索策略 | 发育规则参数化：搜索生长规则而非结构本身（NDP/LNDP 2024） |
 | 10 | 结构决策信号 | 自由能 = 预测误差改善 - MDL 复杂度代价（奥卡姆剃刀） |
-| 11 | 饱和管理 | 稳态可塑性：慢时间尺度权重缩放，不换激活函数 |
+| 11 | 饱和管理 | 稳态可塑性管长期稳定 + 激活函数可演化（种子 none，DEEPEN 引入非线性） |
 | 12 | 表征分化 | 侧向抑制（除法归一化）：推理后执行，驱动同层 Cell 自动分化 |
 
 ---
@@ -215,6 +215,7 @@ child.genome.pi_bandwidth = clamp(
 - 调整宽度：改变某层的输出维度
 - 从算子库导入：用预设算子或归档算子替换
 - toggle_adversarial：随机选一层，翻转 adversarial 标志（结构变异后权重随机初始化）
+- change_activation：随机选一层，换成另一种激活函数（tanh/relu/gelu/none）
 
 **权重继承规则**：
 - 数值变异 → 权重从母体复制+扰动（最底层 pc_layers[-1] 按 receptor 重叠区域复制，其他层完整复制）
@@ -225,7 +226,7 @@ child.genome.pi_bandwidth = clamp(
 
 ```python
 SEED_GENOME = Genome(
-    layers=[LayerGene("linear", "auto", 32, "tanh")],
+    layers=[LayerGene("linear", "auto", 32, "none")],  # 单层不需要非线性
     width=32,
     pi_bandwidth=8,
     lr=1e-3,
@@ -374,17 +375,16 @@ gain: float = 1.0          # 初始值，纳入持久化
 τ = developmental.homeo_tau
 target = developmental.homeo_target
 
-# 每步更新
-activity = mean(|mu|)
+# 每步更新（监控 predict 输出，确保反馈环闭合）
+activity = mean(|predict()|)      # 注意: 监控输出而非 mu
 factor = clamp(1 + (target - activity) / τ, 0.9, 1.1)  # 单步变化 ≤ 10%
 gain = clamp(gain * factor, 0.01, 10.0)                  # 防缩零/爆炸
 
 # predict 时
-W_effective = W * gain
-prediction = activation_fn(W_effective @ mu)
+prediction = activation_fn(gain * W @ mu)
 ```
 
-gain 不参与梯度计算，是纯稳态调节。τ >> 学习率时间尺度（约慢 50 倍），不干扰正常 PC 学习。tanh 饱和时 gain 自动缩小使激活回到线性区。gain 纳入 checkpoint 持久化。
+gain 不参与梯度计算，是纯稳态调节。τ >> 学习率时间尺度（约慢 50 倍），不干扰正常 PC 学习。输出饱和时 activity↑ → gain↓ → 输出回到线性区。gain 纳入 checkpoint 持久化。
 
 ### 4.6 PI 通信
 
