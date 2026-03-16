@@ -46,6 +46,13 @@ Step 35 验证实验显示系统完全无法生长——1 个 cell 在 ~step 120
 - 发育式演化组展现正确生命周期：增长→竞争→回收→仅保留 2 个高效 cell
 - 对照组（无竞争）过度增长到 13 个 cell
 
-## 附带发现：tanh 饱和测试不稳定
-torch.randn 信号可能产生 |x| > 1 的值，超出 tanh 范围导致预测永远无法收敛。
-修复了 TestAutoFreeze 测试用 tanh 安全信号（幅度 0.3）。
+## 自演化管线 ShiftSequence → Rule110
+
+4/5 标准通过。Phase 1 误差 2.17→0.71 (67%↓)，系统展现完整生命周期（expand→freeze→recycle）。
+Phase 2 S4 失败：冻结 cell 无法适应 Rule110 新任务，漂移检测反应太慢（12/18 cell 冻结），
+误差反而从 0.94 上升到 1.66。这是跨任务迁移问题，需加速漂移检测或主动解冻机制。
+
+## 附带修复
+
+1. **pi_bandwidth > width bug**: 变异后 pi_bandwidth 可能超过 width，导致 link exchange 崩溃（>10 cells 时才暴露）
+2. **tanh 饱和测试不稳定**: torch.randn 信号可能产生 |x|>1，超出 tanh 范围导致预测永远无法收敛
