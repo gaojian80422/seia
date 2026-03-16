@@ -61,9 +61,9 @@ Cell {
     fm_balance: float            # FM 余额
     state: ACTIVE | FROZEN | MARKED | BUFFERED  # 生命周期状态
 
-    # === 冻结相关 ===
+    # === 冻结休眠相关 ===
     frozen_error_baseline: float | None  # 冻结时的误差均值基线
-    _drift_alarm_steps: int = 0          # 环境漂移警报计数
+    _last_awake_step: int = 0            # 最近一次唤醒的全局 step（容量压力回收排序用）
 }
 ```
 
@@ -71,7 +71,7 @@ Cell {
 
 - 知识存在 W（生成模型）中，推理时调整 μ（激活状态）
 - 所有参数通过 genome 描述，均可演化
-- 冻结 = W 不变但 μ 仍迭代推理（"知识固化但仍能思考"）
+- 冻结 = W 不变，μ 仅做单步响应（休眠旁听）；当输入匹配时选择性唤醒参与侧向抑制
 - 层级关系（parent/children/peers）自组织，无外部管理者
 
 ---
@@ -113,6 +113,7 @@ DevelopmentalGene {
     freeze_patience: int = 50           # 稳定步数阈值
     freeze_error_ratio: float = 0.1     # 误差方差/均值比阈值
     freeze_fm_min: float = 0.01         # 冻结所需最低 FM，低于则触发分化压力
+    wake_ratio: float = 1.3             # 唤醒阈值：ε < baseline × wake_ratio 时唤醒
 
     # === 回收规则 ===
     recycle_fm_threshold: float = 0.0   # FM 标记阈值
@@ -250,6 +251,7 @@ struct_mutation_rate:[0.0,  0.5]
 freeze_patience:     [10,  200]
 freeze_error_ratio:  [0.01, 0.5]
 freeze_fm_min:       [0.0,  0.5]
+wake_ratio:          [0.5,  3.0]
 recycle_fm_threshold:[-1.0, 0.5]
 recycle_buffer_steps:[0,   100]
 homeo_tau:           [10.0, 200.0]
@@ -347,16 +349,21 @@ Layer n 的激活更新: μₙ ← μₙ + α · (Wₙᵀ · εₙ - εₙ₊₁
 - **学习阶段（Phase 3）**：Cell 内部的逐层 Hebbian 更新 ΔWₙ = lr · εₙ · μₙᵀ 由 PCLayer 执行
 - 两者都是局部操作，推理更新 μ，学习更新 W
 
-### 4.4 冻结后的行为
+### 4.4 冻结后的行为（休眠与选择性唤醒）
 
-| 状态 | 推理(mu更新) | 学习(W更新) | FM 计算 | 可 EXPAND | 可被淘汰 |
-|------|:---:|:---:|:---:|:---:|:---:|
-| ACTIVE | Yes | Yes | Yes | Yes | → MARKED |
-| FROZEN | Yes | No | Yes | Yes | → MARKED |
-| MARKED | Yes | Yes | Yes | No | → BUFFERED |
-| BUFFERED | Yes | No | No | No | → RECYCLED |
+| 状态 | Jacobi 推理 | 单步 ε+μ | W 学习 | FM 计算 | 侧向抑制 | 可 EXPAND |
+|------|:---:|:---:|:---:|:---:|:---:|:---:|
+| ACTIVE | Yes | — | Yes | Yes | Yes | Yes |
+| FROZEN（休眠） | No | Yes | No | Yes | No | Yes |
+| FROZEN（唤醒） | No | Yes | No | Yes | Yes | Yes |
+| MARKED | Yes | — | Yes | Yes | Yes | No |
+| BUFFERED | Yes | — | No | No | No | No |
 
-冻结 = "知识固化但仍能思考"。MARKED = 给恢复机会。BUFFERED = 确认退场。详见 §6.4。
+**FROZEN 休眠态**（默认）：不参与 Jacobi 迭代和 link exchange，每步仅做一次前向计算 ε + 单步 μ 更新（保持响应性），W 不变。冻结时断开所有 peer link。
+
+**FROZEN 唤醒态**（逐步判定）：当 `ε.norm() < frozen_error_baseline × wake_ratio` 时，该步 μ 对侧向抑制可见，与 ACTIVE cell 通过 receptor 重叠自动竞争（无需 link）。ε 升高则下一步自动回到休眠。`wake_ratio` 在 DevelopmentalGene 中可演化（默认 1.3），可通过 SystemConfig.wake_ratio_override 固定（调试用）。
+
+MARKED = 给恢复机会。BUFFERED = 确认退场。详见 §6.4。
 
 ### 4.5 稳态可塑性
 
@@ -624,20 +631,24 @@ def find_competition_group(cell, all_cells, overlap_threshold=0.3):
 **竞争场景**：
 - **竞争区内排名**：raw_fm 排名最末且 < 0 的 Cell 加速淘汰（_negative_fm_steps 额外 +1）
 - **算子竞争**：分裂变异出不同结构，FM 自然选出最适合的算子
-- **冻结者 vs 挑战者**：环境漂移时冻结者进入 MARKED，挑战者替换
+- **冻结者 vs 挑战者**：容量压力时最久未唤醒的冻结者优先回收，为新挑战者腾出空间
 
-### 6.4 淘汰与回收（三阶段：标记-缓冲-清除）
+### 6.4 淘汰与回收
 
 **状态转移**：
 ```
 ACTIVE  → FROZEN    : fm >= freeze_fm_min + 误差平台期持续 freeze_patience 步（或 fm < freeze_fm_min 但误差降幅 ≥ 20%）
 ACTIVE  → EXPAND    : 误差平台期 + fm < freeze_fm_min + 误差降幅 < 20%（分化压力）
 ACTIVE  → MARKED    : raw_fm < recycle_fm_threshold 持续 recycle_patience 步
-FROZEN  → MARKED    : 环境漂移（recent_error > frozen_error_baseline * 1.5 持续 freeze_patience 步）
+FROZEN  → MARKED    : 容量压力回收（len(cells) > max_cells × 0.8 时，按 _last_awake_step 升序标记）
 MARKED  → ACTIVE    : raw_fm 恢复 > 0（取消标记，_negative_fm_steps 清零）
 MARKED  → BUFFERED  : 标记后 recycle_buffer_steps 步仍未恢复
 BUFFERED → RECYCLED : 缓冲期结束
 ```
+
+**冻结时操作**：冻结时断开所有 peer link（休眠 cell 不需要连接），唤醒时通过 receptor 重叠自动参与侧向抑制竞争（无需重建 link）。
+
+**容量压力回收**（替代旧漂移检测）：FROZEN cell 休眠时不消耗推理算力，仅占内存。只在 cells 数量超过 max_cells × 80% 时，按 `_last_awake_step` 升序（最久未唤醒）标记为 MARKED。资源不紧张时永不丢弃冻结知识——"持续演化永不重置"。
 
 **竞争加速**：竞争区（§6.3）内排名最末且 raw_fm < 0 的 Cell，`_negative_fm_steps` 额外 +1，加速进入 MARKED。
 
@@ -646,8 +657,6 @@ BUFFERED → RECYCLED : 缓冲期结束
 FM ≤ 0 但 SI > si_threshold（默认 0.3）    → 保护，不标记
 FM ≤ 0 但 AP > ap_threshold（默认 0.01）   → 保护，不标记
 ```
-
-淘汰判定覆盖 ACTIVE 和 FROZEN Cell（不再跳过 FROZEN）。
 
 **RECYCLED 回收操作**：
 1. 解除 link_endpoints 中相关 Link 引用
@@ -851,9 +860,10 @@ Link 创建时，`link.genome.bandwidth` 初始化为：
 ### 10.1 单步五阶段
 
 ```
-Phase 1: 感受 — 叶子 Cell 通过 Receptor 提取视野
-Phase 2: 层级推理（同步迭代）— 所有层级同时迭代，非先底后顶
-Phase 3: 学习 — 所有 ACTIVE Cell/Link 局部更新
+Phase 1+2(FROZEN): 休眠处理 — FROZEN cell 感受 + dormant_step（ε 计算 + 单步 μ 更新）
+Phase 1+2(ACTIVE): 层级推理（同步迭代）— 仅 ACTIVE cell 参与 Jacobi/Autonomous
+Phase 2.5: 侧向抑制 — ACTIVE cell + 唤醒的 FROZEN cell 共同参与竞争
+Phase 3: 学习 — 仅 ACTIVE Cell/Link 局部更新
 Phase 4: 元学习 — 每 M 步调整 genome（可选）
 Phase 5: 结构决策 — 生长/冻结/淘汰
 ```
@@ -1103,7 +1113,7 @@ PARAM_CONSTRAINTS = {
 | 三元演化律 | 不强制涌现，但竞争机制允许对立子代自然出现 | 留白观察 |
 | 治理自相似性 | 每层 Cell 相同的 predict→compare→adapt | 直接映射 |
 | 持续演化律 | 完整持久化，永不归零 | 直接映射 |
-| 遗忘即代谢 | 淘汰回收流程：降权→休眠→回收，知识归档 | 直接映射 |
+| 遗忘即代谢 | 容量压力回收：最久未唤醒优先回收，知识归档 | 直接映射 |
 | 规则可演化性 | 元学习调整学习规则参数，基因组变异改变结构 | 直接映射 |
 | 有限性与终结 | Cell 可终结，知识通过算子库传递给后继者 | 直接映射 |
 | **第三章 认识论** | | |
@@ -1113,7 +1123,7 @@ PARAM_CONSTRAINTS = {
 | 不确定性原则 | 冻结/分裂判定区分认知不确定性 vs 环境随机性 | 近似实现 |
 | 学习即压缩 | FM 分母含能量，驱动更精简结构；冻结=高效压缩 | 直接映射 |
 | **第四章 代谢论** | | |
-| 参数固化 | FROZEN 状态 = W 不变但 μ 仍推理 | 直接映射 |
+| 参数固化 | FROZEN 状态 = W 不变，休眠旁听 + 选择性唤醒（§4.4） | 直接映射 |
 | 可塑性连续谱 | 初期沿用二值（ACTIVE/FROZEN），未来引入 plasticity ∈ [0,1] | 待补充 |
 | 回收原则 | 三维评价（FM+SI+AP）决定回收，渐进确认期 | 直接映射 |
 | 临界性原则 | FM 竞争平衡有序（冻结）与混沌（变异），元学习调节 | 间接映射 |
