@@ -44,11 +44,13 @@ class PhaseMetrics:
     step_range: tuple[int, int]
     initial_error: float
     final_error: float
-    cell_count: int
-    frozen_count: int
-    expand_events: int
-    recycle_events: int
-    freeze_events: int
+    first_half_error: float = 0.0
+    second_half_error: float = 0.0
+    cell_count: int = 0
+    frozen_count: int = 0
+    expand_events: int = 0
+    recycle_events: int = 0
+    freeze_events: int = 0
 
 
 class EvolutionRunner:
@@ -132,6 +134,9 @@ class EvolutionRunner:
             # Phase 汇总
             initial_err = sum(errors[:20]) / min(20, len(errors)) if errors else 0
             final_err = sum(errors[-20:]) / min(20, len(errors)) if errors else 0
+            mid = len(errors) // 2
+            first_half_err = sum(errors[:mid]) / mid if mid > 0 else 0
+            second_half_err = sum(errors[mid:]) / (len(errors) - mid) if len(errors) > mid else 0
             n_frozen = sum(1 for c in system.cells if c.state == CellState.FROZEN)
 
             metrics = PhaseMetrics(
@@ -139,6 +144,8 @@ class EvolutionRunner:
                 step_range=(phase_start, global_step),
                 initial_error=initial_err,
                 final_error=final_err,
+                first_half_error=first_half_err,
+                second_half_error=second_half_err,
                 cell_count=len(system.cells),
                 frozen_count=n_frozen,
                 expand_events=expand_events,

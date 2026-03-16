@@ -4,7 +4,7 @@
 S1: Phase 1 误差下降（final < initial × 0.5）
 S2: Phase 1 触发冻结（freeze_events >= 1）
 S3: Phase 2 触发 EXPAND（expand_events >= 1）
-S4: Phase 2 误差下降（后半段 < 前半段）
+S4: Phase 2 后半段误差 < 前半段（持续学习）
 S5: 无崩溃（cells >= 1）
 
 用法:
@@ -33,7 +33,7 @@ def check_criteria(results):
         "S1 Phase1 误差下降": p1.final_error < p1.initial_error * 0.5,
         "S2 Phase1 触发冻结": p1.freeze_events >= 1,
         "S3 Phase2 触发 EXPAND": p2.expand_events >= 1,
-        "S4 Phase2 误差下降": p2.final_error < p2.initial_error,
+        "S4 Phase2 后半段学习": p2.second_half_error < p2.first_half_error,
         "S5 无崩溃": p1.cell_count >= 1 and p2.cell_count >= 1,
     }
     print(f"\n{'=' * 50}")
