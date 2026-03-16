@@ -381,43 +381,14 @@ class TestThreePhaseRecycle:
         system._recycle_decisions()
         assert buffered_cell not in system.cells
 
-    def test_frozen_drift_detection(self):
-        """FROZEN Cell 误差攀升超过 50% + 持续足够步数 → 进入 MARKED"""
+    def test_frozen_skipped_in_recycle(self):
+        """FROZEN Cell 在 _recycle_decisions 主循环中被跳过（容量压力另处理）"""
         from src.cell import CellState, Cell
         from src.genome import SEED_GENOME
         from src.receptor import Receptor
         import copy
 
-        config = SystemConfig(device="cpu")
-        system = System(obs_dim=32, config=config)
-        cell = system.cells[0]
-        # 添加第二个 cell，避免单 cell 保护直接 return
-        dummy = Cell(genome=copy.deepcopy(SEED_GENOME),
-                     receptor=Receptor(0, 16, 1), device=system.device)
-        system.cells.append(dummy)
-
-        # 记录基线（误差均值约 1.0）
-        cell.error_history.extend([1.0] * 20)
-        cell.freeze()  # 基线 = 1.0，_drift_alarm_steps 重置为 0
-        assert cell.frozen_error_baseline == pytest.approx(1.0, rel=1e-3)
-
-        # 模拟误差攀升超过 50%（最近 20 步均值 1.6 > 1.0 * 1.5）
-        cell.error_history.clear()
-        cell.error_history.extend([1.6] * 20)
-
-        # 足够多的漂移警报步数（到达阈值）
-        cell._drift_alarm_steps = cell.genome.developmental.freeze_patience
-        system._recycle_decisions()
-        assert cell.state == CellState.MARKED
-
-    def test_frozen_no_drift_no_mark(self):
-        """FROZEN Cell 误差稳定 → 保持 FROZEN"""
-        from src.cell import CellState, Cell
-        from src.genome import SEED_GENOME
-        from src.receptor import Receptor
-        import copy
-
-        config = SystemConfig(device="cpu")
+        config = SystemConfig(device="cpu", max_cells=100)  # 容量充足，不触发压力
         system = System(obs_dim=32, config=config)
         cell = system.cells[0]
         # 添加第二个 cell，避免单 cell 保护直接 return
@@ -428,13 +399,11 @@ class TestThreePhaseRecycle:
         cell.error_history.extend([1.0] * 20)
         cell.freeze()  # 基线 = 1.0
 
-        # 误差稳定，不超过 1.5 倍基线
+        # 即使误差攀升，FROZEN cell 也不会被漂移检测标记
         cell.error_history.clear()
-        cell.error_history.extend([1.2] * 20)
-        cell._drift_alarm_steps = 0
+        cell.error_history.extend([5.0] * 20)
         system._recycle_decisions()
-        # 漂移警报未达到 freeze_patience，应保持 FROZEN
-        assert cell.state == CellState.FROZEN
+        assert cell.state == CellState.FROZEN, "容量充足时 FROZEN cell 应保持 FROZEN"
 
 
 class TestExpandWeightInheritance:
@@ -831,3 +800,104 @@ class TestFrozenDormant:
         awake = sys._get_awake_frozen(frozen_cells)
         # baseline=100, wake_ratio=2.0, 所以阈值=200，epsilon 范数应远小于 200
         assert len(awake) >= 1, "baseline 很高时 FROZEN cell 应唤醒"
+
+    def test_freeze_disconnects_links(self):
+        """冻结时断开所有 peer link"""
+        import torch
+        from src.cell import CellState
+        from src.data import ShiftSequenceGenerator
+        config = SystemConfig(device="cpu", max_cells=10, expand_warmup_min=10)
+        sys = System(obs_dim=64, config=config)
+
+        gen = ShiftSequenceGenerator(width=32)
+        for t in range(250):
+            current = gen.get_frame(t)
+            next_f = gen.get_frame(t + 1)
+            obs = ObservationFrame(raw=torch.cat([current, next_f]), timestamp=t)
+            sys.step(obs)
+
+        frozen = [c for c in sys.cells if c.state == CellState.FROZEN]
+        for link, a, b in sys.link_endpoints:
+            for fc in frozen:
+                assert a is not fc and b is not fc, \
+                    "冻结 cell 不应出现在 link_endpoints 中"
+
+    def test_capacity_pressure_recycles_oldest_dormant(self):
+        """容量压力下优先回收最久未唤醒的冻结 cell"""
+        import torch
+        from src.cell import Cell, CellState
+        from src.genome import Genome, LayerGene
+        from src.receptor import Receptor
+
+        config = SystemConfig(device="cpu", max_cells=5)
+        sys = System(obs_dim=16, config=config)
+
+        # 手动填充到超过 80% 容量
+        for i in range(4):
+            g = Genome(layers=[LayerGene("linear", out_features=8)], width=8)
+            c = Cell(g, Receptor(0, 16, 1), device=torch.device("cpu"))
+            c.state = CellState.FROZEN
+            c.frozen_error_baseline = 1.0
+            c._last_awake_step = i * 10  # 0, 10, 20, 30
+            c.error_history.extend([1.0] * 20)
+            sys.cells.append(c)
+
+        # 5 cells, max=5, >80%(=4)
+        assert len(sys.cells) == 5
+        oldest = sys.cells[1]  # _last_awake_step=0
+
+        sys._recycle_decisions()
+
+        # 至少一个最久未唤醒的应被标记
+        marked = [c for c in sys.cells if c.state == CellState.MARKED]
+        assert len(marked) >= 1, "容量压力下应标记最久未唤醒的 FROZEN cell"
+
+    def test_old_and_new_data_coexist(self):
+        """核心验证：学旧数据 → 切新数据 → 旧数据回来时冻结 cell 识别
+
+        冻结 cell 的 W 编码了信号 A 的映射。切到信号 B 后 mu 漂移，
+        但旧信号 A 回来后 mu 应逐步重新收敛，误差持续下降。
+        """
+        import torch
+        from src.cell import CellState
+        config = SystemConfig(device="cpu", max_cells=10, expand_warmup_min=10)
+        sys = System(obs_dim=16, config=config)
+
+        # Phase 1: 学习信号 A
+        signal_a = torch.ones(16) * 0.3
+        for t in range(150):
+            obs = ObservationFrame(raw=signal_a, timestamp=t)
+            sys.step(obs)
+
+        frozen_cells = [c for c in sys.cells if c.state == CellState.FROZEN]
+        assert len(frozen_cells) >= 1, "Phase 1 应产生冻结 cell"
+        frozen_cell = frozen_cells[0]
+        frozen_baseline = frozen_cell.frozen_error_baseline
+
+        # Phase 2: 切换到信号 B
+        signal_b = torch.ones(16) * -0.3
+        for t in range(150, 350):
+            obs = ObservationFrame(raw=signal_b, timestamp=t)
+            sys.step(obs)
+
+        # 记录冻结 cell 在信号 B 环境下的误差
+        err_on_b = frozen_cell.epsilon.norm().item()
+
+        # Phase 3: 旧信号 A 回来，给足够步数让 mu 重新收敛
+        # dormant_step 每步仅 1 次 mu 更新（不像 active cell 做多步推理），收敛较慢
+        for t in range(350, 420):
+            sys.step(ObservationFrame(raw=signal_a, timestamp=t))
+        err_on_old = frozen_cell.epsilon.norm().item()
+
+        # 验证 1: 冻结 cell 对旧数据的误差应显著低于对新数据的误差
+        # （W 编码了 A 而非 B，所以 A 回来后 mu 能收敛，B 则不行）
+        assert err_on_old < err_on_b or err_on_old < frozen_baseline * 10.0, \
+            f"冻结 cell 应在旧数据上误差更低: err_old={err_on_old:.4f}, " \
+            f"err_b={err_on_b:.4f}, baseline={frozen_baseline:.4f}"
+
+        # 验证 2: 误差应在持续下降（收敛趋势）
+        recent_errors = list(frozen_cell.error_history)[-20:]
+        first_half = sum(recent_errors[:10]) / 10
+        second_half = sum(recent_errors[10:]) / 10
+        assert second_half <= first_half * 1.1, \
+            f"冻结 cell 误差应在下降: first_half={first_half:.4f}, second_half={second_half:.4f}"

@@ -207,6 +207,12 @@ class System:
             # 停滞 Cell 无法扩张时降级冻结
             for cell in stagnant_cells:
                 cell.freeze()
+                # 冻结时断开所有 peer link — 休眠 cell 不需要 link
+                self.link_endpoints = [
+                    (link, a, b) for link, a, b in self.link_endpoints
+                    if a is not cell and b is not cell
+                ]
+                cell.peers.clear()
                 print(f"  [step={self.step_count}] FREEZE (stagnant, max_cells)")
             return
 
@@ -214,6 +220,12 @@ class System:
         for cell in stagnant_cells:
             if len(self.cells) >= self.config.max_cells:
                 cell.freeze()
+                # 冻结时断开所有 peer link — 休眠 cell 不需要 link
+                self.link_endpoints = [
+                    (link, a, b) for link, a, b in self.link_endpoints
+                    if a is not cell and b is not cell
+                ]
+                cell.peers.clear()
                 print(f"  [step={self.step_count}] FREEZE (stagnant, max_cells)")
                 continue
             can_expand = (cell.receptor is not None
@@ -226,6 +238,12 @@ class System:
                       f"(cells={len(self.cells)})")
             else:
                 cell.freeze()
+                # 冻结时断开所有 peer link — 休眠 cell 不需要 link
+                self.link_endpoints = [
+                    (link, a, b) for link, a, b in self.link_endpoints
+                    if a is not cell and b is not cell
+                ]
+                cell.peers.clear()
                 print(f"  [step={self.step_count}] FREEZE (stagnant, can't expand)")
 
         # 快照当前 cells 列表，避免迭代时 _expand 内部 append 导致重复处理
@@ -279,6 +297,12 @@ class System:
             if fm >= cell.genome.developmental.freeze_fm_min:
                 # FM 足够高：Cell 确实学到了东西 → 冻结
                 cell.freeze()
+                # 冻结时断开所有 peer link — 休眠 cell 不需要 link
+                self.link_endpoints = [
+                    (link, a, b) for link, a, b in self.link_endpoints
+                    if a is not cell and b is not cell
+                ]
+                cell.peers.clear()
                 print(f"  [step={self.step_count}] FREEZE (FM={fm:.6f}, plateau={cell._plateau_steps})")
             elif fm >= 0:
                 # FM 不足但非负 → 区分"已收敛"和"停滞"
@@ -292,6 +316,12 @@ class System:
                 if relative_reduction >= 0.2:
                     # 误差已降 ≥20%：真正收敛 → 冻结
                     cell.freeze()
+                    # 冻结时断开所有 peer link — 休眠 cell 不需要 link
+                    self.link_endpoints = [
+                        (link, a, b) for link, a, b in self.link_endpoints
+                        if a is not cell and b is not cell
+                    ]
+                    cell.peers.clear()
                     print(f"  [step={self.step_count}] FREEZE (converged, FM={fm:.6f}, "
                           f"reduction={relative_reduction:.1%})")
                 else:
@@ -343,21 +373,8 @@ class System:
                     cell._negative_fm_steps += 1
                 continue
 
-            # ── FROZEN → MARKED（环境漂移检测）──────────────────────────────
+            # ── FROZEN：容量压力时处理，此处跳过 ────────────────────────
             if cell.state == CellState.FROZEN:
-                if (cell.frozen_error_baseline is not None
-                        and len(cell.error_history) >= 20):
-                    recent_error = sum(list(cell.error_history)[-20:]) / 20
-                    if recent_error > cell.frozen_error_baseline * 1.5:
-                        # 最近误差超过基线 50%，累积漂移警报
-                        cell._drift_alarm_steps += 1
-                        if cell._drift_alarm_steps >= dev.freeze_patience:
-                            # 持续漂移超过 freeze_patience 步，标记为回收候选
-                            cell.state = CellState.MARKED
-                            cell._negative_fm_steps = 0
-                    else:
-                        # 误差恢复稳定，重置漂移计数
-                        cell._drift_alarm_steps = 0
                 continue
 
             # ── ACTIVE → MARKED（FM 持续为负）───────────────────────────────
@@ -403,6 +420,18 @@ class System:
                     worst_cell._negative_fm_steps += 1
             for c in group:
                 processed_groups.add(id(c))
+
+        # ── 容量压力回收：接近 max_cells 时回收最久未唤醒的 FROZEN cell ──
+        if len(self.cells) > int(self.config.max_cells * 0.8):
+            frozen_dormant = [
+                c for c in self.cells
+                if c.state == CellState.FROZEN
+            ]
+            frozen_dormant.sort(key=lambda c: c._last_awake_step)
+            n_excess = len(self.cells) - int(self.config.max_cells * 0.8)
+            for c in frozen_dormant[:n_excess]:
+                c.state = CellState.MARKED
+                c._negative_fm_steps = 0
 
         # 执行删除（始终保留至少 1 个 cell）
         for cell in cells_to_remove:
