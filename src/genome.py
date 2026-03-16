@@ -133,6 +133,8 @@ def mutate_numeric(parent: Genome) -> Genome:
         "pi_bandwidth",
         parent.pi_bandwidth + random.randint(-2, 2),
     ))
+    # pi_bandwidth 不能超过 width（公开接口 ≤ 内部状态维度）
+    child.pi_bandwidth = min(child.pi_bandwidth, child.width)
     child.inference_steps = int(clamp_param(
         "inference_steps",
         parent.inference_steps + random.randint(-1, 1),

@@ -190,7 +190,7 @@ class System:
                 print(f"  [step={self.step_count}] FREEZE (stagnant, max_cells)")
             return
 
-        # 分化压力：停滞 Cell 优先扩张 — spec §5.7
+        # 分化压力：停滞 Cell 优先扩张 — spec §5.1
         for cell in stagnant_cells:
             if len(self.cells) >= self.config.max_cells:
                 cell.freeze()
@@ -263,7 +263,7 @@ class System:
             elif fm >= 0:
                 # FM 不足但非负 → 区分"已收敛"和"停滞"
                 # 已收敛：误差已显著下降（≥20%），只是不再变化 → 冻结
-                # 停滞：误差几乎没降，学不动 → 分化压力 → EXPAND — spec §5.7
+                # 停滞：误差几乎没降，学不动 → 分化压力 → EXPAND — spec §5.1
                 initial = cell._initial_error_mean
                 if initial is not None and initial > 1e-6:
                     relative_reduction = 1.0 - error_mean / initial
@@ -575,8 +575,9 @@ class System:
                                 * m_b[:b_overlap].abs().clamp(min=1e-6)
                             )
 
-            # 6. 建立 peer Link
-            bw = min(cell.genome.pi_bandwidth, child.genome.pi_bandwidth)
+            # 6. 建立 peer Link（bandwidth ≤ 双方 width，避免维度溢出）
+            bw = min(cell.genome.pi_bandwidth, child.genome.pi_bandwidth,
+                     cell.genome.width, child.genome.width)
             link = Link(LinkGenome(bandwidth=bw), device=self.device)
             cell.peers.append(link)
             child.peers.append(link)
