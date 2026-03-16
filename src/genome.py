@@ -37,6 +37,7 @@ class DevelopmentalGene:
     # 冻结规则
     freeze_patience: int = 50
     freeze_error_ratio: float = 0.1
+    freeze_fm_min: float = 0.01          # 冻结所需最低 FM，低于则触发分化压力
     # 回收规则
     recycle_fm_threshold: float = 0.0
     recycle_buffer_steps: int = 30

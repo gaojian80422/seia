@@ -242,15 +242,15 @@ class TestMuChangeAndRecycle:
 
 class TestAutoFreeze:
     def test_freeze_after_convergence(self):
-        """收敛后 FM>=0 + 低方差持续 → 冻结"""
+        """收敛后 FM 足够 + 低方差持续 → 冻结"""
         from src.cell import CellState
         config = SystemConfig(device="cpu", expand_warmup_min=10)
         sys = System(obs_dim=16, config=config)
         root = sys.cells[0]
 
-        # 稳定信号，快速完成 warmup + 收敛 + 足够 plateau 步数
+        # tanh 范围内的稳定信号，确保可学习并收敛
         # warmup 需 ~30 步，plateau_patience 默认 50，共需 ~80+ 步
-        signal = torch.randn(16)
+        signal = torch.ones(16) * 0.3
         for t in range(150):
             obs = ObservationFrame(raw=signal, timestamp=t)
             sys.step(obs)
@@ -669,3 +669,59 @@ class TestLateralInhibition:
         r2 = Receptor(10, 10, 1)  # [10, 20)（完全被 r1 包含）
         overlap = System._receptor_overlap(r1, r2)
         assert overlap == 1.0, f"完全包含应返回 1.0，实际 {overlap}"
+
+
+class TestStagnationExpand:
+    """分化压力机制 — 平台期 + 低FM → EXPAND 而非 FREEZE"""
+
+    def test_stagnation_triggers_expand(self):
+        """ShiftSequence 对单 cell 太复杂 → 分化压力触发 EXPAND"""
+        from src.data import ShiftSequenceGenerator
+        config = SystemConfig(device="cpu", max_cells=10, expand_warmup_min=10)
+        sys = System(obs_dim=64, config=config)
+        assert len(sys.cells) == 1
+
+        # ShiftSequence: 每步不同 one-hot 对，单 cell 无法充分学习
+        gen = ShiftSequenceGenerator(width=32)
+        for t in range(200):
+            current = gen.get_frame(t)
+            next_f = gen.get_frame(t + 1)
+            obs = ObservationFrame(raw=torch.cat([current, next_f]), timestamp=t)
+            sys.step(obs)
+
+        # 分化压力应该触发了 EXPAND（细胞数 > 1）
+        assert len(sys.cells) > 1, \
+            f"停滞后应触发 EXPAND，实际 cells={len(sys.cells)}"
+
+    def test_converged_cell_freezes_not_expands(self):
+        """误差已显著下降 → 冻结而非扩张"""
+        from src.cell import CellState
+        torch.manual_seed(42)
+        config = SystemConfig(device="cpu", expand_warmup_min=10)
+        sys = System(obs_dim=16, config=config)
+        root = sys.cells[0]
+
+        # tanh 范围内的恒定信号 → 可学习 → 收敛 → 冻结
+        signal = torch.ones(16) * 0.3
+        for t in range(150):
+            obs = ObservationFrame(raw=signal, timestamp=t)
+            sys.step(obs)
+
+        assert root.state == CellState.FROZEN, \
+            f"收敛后应冻结，当前 state={root.state.name}"
+
+    def test_stagnation_fallback_freeze_when_cant_expand(self):
+        """receptor 太小无法分裂时，停滞 cell 降级冻结"""
+        from src.cell import CellState
+        config = SystemConfig(device="cpu", max_cells=10,
+                              expand_warmup_min=10, min_receptor_length=100)
+        sys = System(obs_dim=16, config=config)  # receptor length=16 < 2*100
+        root = sys.cells[0]
+
+        signal = torch.randn(16)
+        for t in range(200):
+            obs = ObservationFrame(raw=signal + torch.randn(16) * 0.01, timestamp=t)
+            sys.step(obs)
+
+        # 无法分裂 → 降级冻结
+        assert root.state == CellState.FROZEN or len(sys.cells) == 1

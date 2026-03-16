@@ -55,6 +55,7 @@ PARAM_CONSTRAINTS = {
     "struct_mutation_rate": {"min": 0.0, "max": 0.5},
     "freeze_patience": {"min": 10, "max": 200},
     "freeze_error_ratio": {"min": 0.01, "max": 0.5},
+    "freeze_fm_min": {"min": 0.0, "max": 0.5},
     "recycle_fm_threshold": {"min": -1.0, "max": 0.5},
     "recycle_buffer_steps": {"min": 0, "max": 100},
     "homeo_tau": {"min": 10.0, "max": 200.0},

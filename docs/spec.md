@@ -112,6 +112,7 @@ DevelopmentalGene {
     # === 冻结规则 ===
     freeze_patience: int = 50           # 稳定步数阈值
     freeze_error_ratio: float = 0.1     # 误差方差/均值比阈值
+    freeze_fm_min: float = 0.01         # 冻结所需最低 FM，低于则触发分化压力
 
     # === 回收规则 ===
     recycle_fm_threshold: float = 0.0   # FM 标记阈值
@@ -248,6 +249,7 @@ expand_gain_estimate:[0.1, 10.0]
 struct_mutation_rate:[0.0,  0.5]
 freeze_patience:     [10,  200]
 freeze_error_ratio:  [0.01, 0.5]
+freeze_fm_min:       [0.0,  0.5]
 recycle_fm_threshold:[-1.0, 0.5]
 recycle_buffer_steps:[0,   100]
 homeo_tau:           [10.0, 200.0]
@@ -401,6 +403,7 @@ gain 不参与梯度计算，是纯稳态调节。τ >> 学习率时间尺度（
   - **触发判定**：recent_variance > baseline_mean + Z · baseline_std（Z = `expand_z_threshold`，默认 2.0）
   - Warmup 期间不触发 EXPAND；每个 Cell 根据自身误差历史独立建立基线
 - 感受器下限保护：分裂前检查 `receptor.length >= 2 * min_receptor_length`，确保分裂后每个子代的感受野仍能承载有意义的特征。`min_receptor_length` 默认自适应：`max(obs_dim // 16, 4)`，可手动覆盖
+- **分化压力触发**（补充路径）：当 Cell 满足冻结平台期条件（低方差持续 ≥ freeze_patience 步）但 FM < `freeze_fm_min`（默认 0.01）且误差相对初始基线降幅 < 20% 时，视为"停滞"而非"收敛"。停滞 Cell 不冻结，转而触发 EXPAND（绕过自适应方差阈值）。若因 receptor 太小或 max_cells 已满而无法扩张，则降级冻结。初始基线取 warmup 完成时 error_history 前 10 步的均值
 
 **DEEPEN（纵向加深）**：
 - 触发：ε 平台期（不再下降但仍较高）
@@ -627,7 +630,8 @@ def find_competition_group(cell, all_cells, overlap_threshold=0.3):
 
 **状态转移**：
 ```
-ACTIVE  → FROZEN    : raw_fm > 0 + 误差方差/均值 < freeze_error_ratio 持续 freeze_patience 步
+ACTIVE  → FROZEN    : fm >= freeze_fm_min + 误差平台期持续 freeze_patience 步（或 fm < freeze_fm_min 但误差降幅 ≥ 20%）
+ACTIVE  → EXPAND    : 误差平台期 + fm < freeze_fm_min + 误差降幅 < 20%（分化压力）
 ACTIVE  → MARKED    : raw_fm < recycle_fm_threshold 持续 recycle_patience 步
 FROZEN  → MARKED    : 环境漂移（recent_error > frozen_error_baseline * 1.5 持续 freeze_patience 步）
 MARKED  → ACTIVE    : raw_fm 恢复 > 0（取消标记，_negative_fm_steps 清零）

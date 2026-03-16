@@ -61,6 +61,7 @@ class Cell:
         self._baseline_mean: float | None = None
         self._baseline_std: float | None = None
         self._warmup_done: bool = False
+        self._initial_error_mean: float | None = None  # warmup 完成时的误差均值（分化压力基线）
 
         # 内部缓存
         self._observation: torch.Tensor | None = None

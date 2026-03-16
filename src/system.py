@@ -179,12 +179,34 @@ class System:
         # === 淘汰（始终执行，不受 max_cells 限制）===
         self._recycle_decisions()
 
-        # === 冻结 ===
-        self._freeze_decisions()
+        # === 冻结（返回停滞 Cell 列表，由 EXPAND 处理）===
+        stagnant_cells = self._freeze_decisions()
 
         # === EXPAND（受 max_cells 限制）===
         if len(self.cells) >= self.config.max_cells:
+            # 停滞 Cell 无法扩张时降级冻结
+            for cell in stagnant_cells:
+                cell.freeze()
+                print(f"  [step={self.step_count}] FREEZE (stagnant, max_cells)")
             return
+
+        # 分化压力：停滞 Cell 优先扩张 — spec §5.7
+        for cell in stagnant_cells:
+            if len(self.cells) >= self.config.max_cells:
+                cell.freeze()
+                print(f"  [step={self.step_count}] FREEZE (stagnant, max_cells)")
+                continue
+            can_expand = (cell.receptor is not None
+                          and cell.receptor.length > 1
+                          and cell.receptor.length >= 2 * self.min_receptor_length)
+            if can_expand:
+                self._expand(cell)
+                cell._plateau_steps = 0
+                print(f"  [step={self.step_count}] EXPAND-STAGNATION "
+                      f"(cells={len(self.cells)})")
+            else:
+                cell.freeze()
+                print(f"  [step={self.step_count}] FREEZE (stagnant, can't expand)")
 
         # 快照当前 cells 列表，避免迭代时 _expand 内部 append 导致重复处理
         cells_snapshot = list(self.cells)
@@ -198,8 +220,13 @@ class System:
                     # _expand 内部已直接 append 子代到 self.cells
                     self._expand(cell)
 
-    def _freeze_decisions(self):
-        """自动冻结 — FM>=0 + 误差平台期 → 冻结"""
+    def _freeze_decisions(self) -> list[Cell]:
+        """自动冻结 — FM 足够高 + 误差平台期 → 冻结；FM 过低 → 返回停滞列表
+
+        Returns:
+            停滞 Cell 列表（平台期但 FM 不足以冻结，应由 EXPAND 处理）
+        """
+        stagnant: list[Cell] = []
         for cell in self.cells:
             if cell.state != CellState.ACTIVE:
                 continue
@@ -212,7 +239,7 @@ class System:
             variance = torch.tensor(recent).var().item()
             error_mean = sum(recent) / len(recent)
 
-            # 平台期检测：方差 < 误差均值 × freeze_error_ratio（迁移自 freeze_ratio）
+            # 平台期检测：方差 < 误差均值 × freeze_error_ratio
             threshold = error_mean * cell.genome.developmental.freeze_error_ratio
             if threshold > 0 and variance < threshold:
                 cell._plateau_steps += 1
@@ -223,16 +250,35 @@ class System:
                 continue
 
             # FM 检查（冻结阶段不含复杂度惩罚，仅判断误差趋势）
-            # MDL 复杂度惩罚只用于回收决策（性价比），冻结只需确认误差不在恶化
             param_count = sum(
                 p.numel() for layer in cell.pc_layers
                 for p in (layer.W.parameters() if hasattr(layer.W, 'parameters') else [])
             )
             fm = compute_fm(cell.error_history, param_count, cell.genome.inference_steps,
                             complexity_alpha=0.0)
-            if fm >= 0:  # FM>=0：误差未显著退化（accuracy_gain >= 0），可安全冻结
+            if fm >= cell.genome.developmental.freeze_fm_min:
+                # FM 足够高：Cell 确实学到了东西 → 冻结
                 cell.freeze()
                 print(f"  [step={self.step_count}] FREEZE (FM={fm:.6f}, plateau={cell._plateau_steps})")
+            elif fm >= 0:
+                # FM 不足但非负 → 区分"已收敛"和"停滞"
+                # 已收敛：误差已显著下降（≥20%），只是不再变化 → 冻结
+                # 停滞：误差几乎没降，学不动 → 分化压力 → EXPAND — spec §5.7
+                initial = cell._initial_error_mean
+                if initial is not None and initial > 1e-6:
+                    relative_reduction = 1.0 - error_mean / initial
+                else:
+                    relative_reduction = 0.0
+                if relative_reduction >= 0.2:
+                    # 误差已降 ≥20%：真正收敛 → 冻结
+                    cell.freeze()
+                    print(f"  [step={self.step_count}] FREEZE (converged, FM={fm:.6f}, "
+                          f"reduction={relative_reduction:.1%})")
+                else:
+                    # 误差几乎没降：停滞 → 交给 EXPAND
+                    stagnant.append(cell)
+            # fm < 0: 误差在恶化，不冻结也不标记停滞，让回收机制处理
+        return stagnant
 
     def _recycle_decisions(self):
         """三阶段回收 — spec §6.4
@@ -390,6 +436,10 @@ class System:
                     cell._baseline_std = (sum(
                         (v - cell._baseline_mean) ** 2
                         for v in all_vars) / len(all_vars)) ** 0.5
+                    # 记录初始误差基线（分化压力判定用）
+                    # 取最早 10 步的误差均值，代表 cell 学习前的原始误差水平
+                    earliest = list(cell.error_history)[:min(10, len(cell.error_history))]
+                    cell._initial_error_mean = sum(earliest) / len(earliest)
             return False
 
         # Warmup 完成 — 检查阈值
