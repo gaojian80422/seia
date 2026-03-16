@@ -725,3 +725,58 @@ class TestStagnationExpand:
 
         # 无法分裂 → 降级冻结
         assert root.state == CellState.FROZEN or len(sys.cells) == 1
+
+
+class TestFrozenDormant:
+    """冻结休眠与选择性唤醒 — spec §4.4, §6.4"""
+
+    def test_wake_ratio_in_genome(self):
+        """wake_ratio 是 DevelopmentalGene 的可演化参数"""
+        from src.genome import DevelopmentalGene, Genome, LayerGene, mutate_numeric
+        dg = DevelopmentalGene()
+        assert hasattr(dg, 'wake_ratio')
+        assert dg.wake_ratio == 1.3
+
+        g = Genome(layers=[LayerGene("linear", out_features=8)], width=8)
+        children = [mutate_numeric(g) for _ in range(20)]
+        for c in children:
+            assert 0.5 <= c.developmental.wake_ratio <= 3.0
+
+    def test_wake_ratio_override(self):
+        """SystemConfig.wake_ratio_override 覆盖演化值"""
+        from src.config import SystemConfig
+        config = SystemConfig(wake_ratio_override=1.0)
+        assert config.wake_ratio_override == 1.0
+
+    def test_dormant_step_computes_epsilon(self):
+        """休眠步：计算 ε + 单步 μ 更新，不改 W"""
+        from src.cell import Cell, CellState
+        from src.genome import Genome, LayerGene
+        from src.receptor import Receptor, ObservationFrame
+        import torch
+
+        genome = Genome(layers=[LayerGene("linear", out_features=8)], width=8)
+        receptor = Receptor(0, 16, 1)
+        cell = Cell(genome, receptor, device=torch.device("cpu"))
+        cell.state = CellState.FROZEN
+        cell.frozen_error_baseline = 1.0
+
+        w_before = cell.pc_layers[-1].W.weight.data.clone()
+        obs = ObservationFrame(raw=torch.randn(16), timestamp=0)
+        cell._observation = receptor.extract(obs)
+        cell.dormant_step()
+
+        assert cell.epsilon.norm().item() > 0
+        w_after = cell.pc_layers[-1].W.weight.data
+        assert torch.equal(w_before, w_after)
+
+    def test_last_awake_step_tracking(self):
+        """_last_awake_step 初始为 0"""
+        from src.cell import Cell
+        from src.genome import Genome, LayerGene
+        from src.receptor import Receptor
+        import torch
+
+        genome = Genome(layers=[LayerGene("linear", out_features=8)], width=8)
+        cell = Cell(genome, Receptor(0, 8, 1), device=torch.device("cpu"))
+        assert cell._last_awake_step == 0

@@ -34,6 +34,8 @@ class SystemConfig:
     # 淘汰阈值 — spec §6.4
     si_threshold: float = 0.3              # SI 保护阈值
     ap_threshold: float = 0.01             # AP 保护阈值
+    # 冻结休眠
+    wake_ratio_override: float | None = None  # 非 None 时覆盖演化值（调试用）
     # 设备
     device: str = "auto"                   # "auto" | "cuda" | "cpu"
 
@@ -56,6 +58,7 @@ PARAM_CONSTRAINTS = {
     "freeze_patience": {"min": 10, "max": 200},
     "freeze_error_ratio": {"min": 0.01, "max": 0.5},
     "freeze_fm_min": {"min": 0.0, "max": 0.5},
+    "wake_ratio": {"min": 0.5, "max": 3.0},
     "recycle_fm_threshold": {"min": -1.0, "max": 0.5},
     "recycle_buffer_steps": {"min": 0, "max": 100},
     "homeo_tau": {"min": 10.0, "max": 200.0},

@@ -38,6 +38,7 @@ class DevelopmentalGene:
     freeze_patience: int = 50
     freeze_error_ratio: float = 0.1
     freeze_fm_min: float = 0.01          # 冻结所需最低 FM，低于则触发分化压力
+    wake_ratio: float = 1.3               # 唤醒阈值：ε < baseline × wake_ratio 时唤醒
     # 回收规则
     recycle_fm_threshold: float = 0.0
     recycle_buffer_steps: int = 30
@@ -176,6 +177,10 @@ def mutate_numeric(parent: Genome) -> Genome:
     dg.freeze_error_ratio = clamp_param(
         "freeze_error_ratio",
         pdg.freeze_error_ratio * (1 + random.gauss(0, mr)),
+    )
+    dg.wake_ratio = clamp_param(
+        "wake_ratio",
+        pdg.wake_ratio * (1 + random.gauss(0, mr)),
     )
     dg.recycle_fm_threshold = clamp_param(
         "recycle_fm_threshold",

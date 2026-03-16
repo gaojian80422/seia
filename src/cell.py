@@ -55,6 +55,7 @@ class Cell:
         # 冻结与漂移检测 — spec §6.4
         self.frozen_error_baseline: float | None = None  # 冻结时的误差均值
         self._drift_alarm_steps: int = 0                  # 环境漂移警报计数
+        self._last_awake_step: int = 0  # 最近一次唤醒的全局 step（容量压力回收用）
 
         # EXPAND 自适应 warmup — spec §5.1
         self._warmup_variances: list[float] = []
@@ -155,6 +156,21 @@ class Cell:
         target = self.genome.developmental.homeo_target
         for layer in self.pc_layers:
             layer.update_gain(tau, target)
+
+    def dormant_step(self):
+        """休眠步：计算 ε + 单步 μ 更新，不改 W — spec §4.4
+
+        冻结 cell 每步执行此方法替代完整推理。
+        仅做一次前向计算 ε 和一步推理更新 μ（保持响应性），W 不变。
+        """
+        if self._observation is None:
+            return
+        # 一次前向：计算所有层 ε
+        self.compute_all_epsilons()
+        # 单步推理更新 μ（不迭代，仅一步）
+        self.update_all_mus(top_down=None)
+        # 再算一次 ε 反映更新后的 μ
+        self.compute_all_epsilons()
 
     def freeze(self):
         """冻结 Cell — spec §6.4
