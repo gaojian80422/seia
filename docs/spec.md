@@ -413,9 +413,12 @@ gain 不参与梯度计算，是纯稳态调节。τ >> 学习率时间尺度（
 - **分化压力触发**（补充路径）：当 Cell 满足冻结平台期条件（低方差持续 ≥ freeze_patience 步）但 FM < `freeze_fm_min`（默认 0.01）且误差相对初始基线降幅 < 20% 时，视为"停滞"而非"收敛"。停滞 Cell 不冻结，转而触发 EXPAND（绕过自适应方差阈值）。若因 receptor 太小或 max_cells 已满而无法扩张，则降级冻结。初始基线取 warmup 完成时 error_history 前 10 步的均值
 
 **DEEPEN（纵向加深）**：
-- 触发：ε 平台期（不再下降但仍较高）
-- 含义：生成模型结构不够表达
-- 动作：分裂出 child，在 μ 空间做更精细建模
+- 触发：stagnant cell 无法 EXPAND（receptor 太小）且 depth < max_depth
+- 含义：生成模型结构不够表达，需要更深的层级
+- 动作：创建 parent cell 观察 child 的 μ[:pi_bandwidth]，形成 PC 层级
+- parent 基因组从 child `mutate_numeric` 变异，无 receptor
+- 深度限制：`_get_depth(cell) < config.max_depth`，沿 `.parent` 链计数
+- 生命周期：child 被回收时自动清理孤儿 parent
 
 **COORDINATE（协调涌现）**：
 - 触发：多个 peer Cell 的 μ 出现稳定相关性（详见 §5.5 检测算法）

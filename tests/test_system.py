@@ -1,10 +1,12 @@
 # tests/test_system.py — 完整替换
 """测试 System 运行循环 — spec §10, §5"""
+import copy
 import torch
 import pytest
 from src.system import System
+from src.cell import Cell, CellState
 from src.config import SystemConfig
-from src.receptor import ObservationFrame
+from src.receptor import Receptor, ObservationFrame
 
 
 class TestSystemCreation:
@@ -902,3 +904,145 @@ class TestFrozenDormant:
         second_half = sum(recent_errors[10:]) / 10
         assert second_half <= first_half * 1.1, \
             f"冻结 cell 误差应在下降: first_half={first_half:.4f}, second_half={second_half:.4f}"
+
+
+# ===== DEEPEN 纵向加深测试 — spec §5.7 =====
+
+class TestDeepen:
+    """DEEPEN 纵向加深测试 — spec §5.7"""
+
+    def test_get_depth_no_parent(self):
+        """无 parent 的 cell depth = 0"""
+        sys = System(obs_dim=32)
+        assert sys._get_depth(sys.cells[0]) == 0
+
+    def test_get_depth_with_parent(self):
+        """有 parent 的 cell depth = 1"""
+        sys = System(obs_dim=32)
+        child = sys.cells[0]
+        parent = Cell(
+            genome=copy.deepcopy(child.genome),
+            receptor=None,
+            device=sys.device,
+        )
+        parent.children = [child]
+        child.parent = parent
+        sys.cells.append(parent)
+        assert sys._get_depth(child) == 1
+
+    def test_get_depth_chain(self):
+        """多层 parent 链 depth 正确"""
+        sys = System(obs_dim=32)
+        cell = sys.cells[0]
+        p1 = Cell(genome=copy.deepcopy(cell.genome), receptor=None, device=sys.device)
+        p2 = Cell(genome=copy.deepcopy(cell.genome), receptor=None, device=sys.device)
+        p1.children = [cell]; cell.parent = p1
+        p2.children = [p1]; p1.parent = p2
+        sys.cells.extend([p1, p2])
+        assert sys._get_depth(cell) == 2
+        assert sys._get_depth(p1) == 1
+        assert sys._get_depth(p2) == 0
+
+    def test_deepen_creates_parent(self):
+        """_deepen 创建 parent cell 并建立层级关系"""
+        sys = System(obs_dim=32)
+        cell = sys.cells[0]
+        obs = ObservationFrame(torch.randn(32), 0)
+        for _ in range(10):
+            sys.step(obs)
+        cell_count_before = len(sys.cells)
+        parent = sys._deepen(cell)
+        assert parent is not None
+        assert parent in sys.cells
+        assert len(sys.cells) == cell_count_before + 1
+        assert cell.parent is parent
+        assert cell in parent.children
+        assert parent.receptor is None
+
+    def test_deepen_parent_obs_dim(self):
+        """parent 的 obs_dim = child 的 pi_bandwidth"""
+        sys = System(obs_dim=32)
+        cell = sys.cells[0]
+        obs = ObservationFrame(torch.randn(32), 0)
+        for _ in range(10):
+            sys.step(obs)
+        parent = sys._deepen(cell)
+        assert parent.pc_layers[-1].out_features == cell.genome.pi_bandwidth
+
+    def test_deepen_respects_max_depth(self):
+        """超过 max_depth 时 _deepen 返回 None"""
+        sys = System(obs_dim=32)
+        sys.config.max_depth = 1
+        cell = sys.cells[0]
+        obs = ObservationFrame(torch.randn(32), 0)
+        for _ in range(10):
+            sys.step(obs)
+        p1 = sys._deepen(cell)
+        assert p1 is not None
+        p2 = sys._deepen(cell)
+        assert p2 is None
+
+    def test_deepen_resets_plateau(self):
+        """_deepen 后 cell 的 plateau 计数重置"""
+        sys = System(obs_dim=32)
+        cell = sys.cells[0]
+        cell._plateau_steps = 100
+        obs = ObservationFrame(torch.randn(32), 0)
+        for _ in range(10):
+            sys.step(obs)
+        sys._deepen(cell)
+        assert cell._plateau_steps == 0
+
+    def test_stagnant_cell_deepen_instead_of_freeze(self):
+        """stagnant cell 无法 EXPAND 时应 DEEPEN 而非冻结"""
+        sys = System(obs_dim=32)
+        cell = sys.cells[0]
+        cell.receptor = Receptor(offset=0, length=1, stride=1)
+        cell._warmup_done = True
+        cell._initial_error_mean = 1.0
+        cell._plateau_steps = cell.genome.developmental.freeze_patience + 1
+        cell.error_history.extend([0.9] * 50)
+        before_count = len(sys.cells)
+        sys._structure_decisions()
+        assert len(sys.cells) == before_count + 1
+        assert cell.parent is not None
+        assert cell.state == CellState.ACTIVE
+
+    def test_stagnant_cell_freeze_at_max_depth(self):
+        """depth 到限时 stagnant cell 应冻结"""
+        sys = System(obs_dim=32)
+        sys.config.max_depth = 0
+        cell = sys.cells[0]
+        cell.receptor = Receptor(offset=0, length=1, stride=1)
+        cell._warmup_done = True
+        cell._initial_error_mean = 1.0
+        cell._plateau_steps = cell.genome.developmental.freeze_patience + 1
+        cell.error_history.extend([0.9] * 50)
+        sys._structure_decisions()
+        assert cell.state == CellState.FROZEN
+
+    def test_frozen_parent_updates_observation(self):
+        """冻结的 parent cell 仍从 children 的 μ 获取 observation"""
+        sys = System(obs_dim=32)
+        cell = sys.cells[0]
+        obs = ObservationFrame(torch.randn(32), 0)
+        for _ in range(10):
+            sys.step(obs)
+        parent = sys._deepen(cell)
+        parent.freeze()
+        # 再 step 一次，frozen parent 应正常工作
+        sys.step(obs)
+        assert parent._observation is not None
+
+    def test_recycle_child_removes_parent(self):
+        """child 被回收时 parent 也应被移除"""
+        sys = System(obs_dim=32)
+        cell = sys.cells[0]
+        obs = ObservationFrame(torch.randn(32), 0)
+        for _ in range(10):
+            sys.step(obs)
+        parent = sys._deepen(cell)
+        # 手动移除 child（模拟回收）
+        sys.cells.remove(cell)
+        sys._cleanup_orphan_parents()
+        assert parent not in sys.cells

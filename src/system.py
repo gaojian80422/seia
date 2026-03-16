@@ -60,6 +60,11 @@ class System:
         for cell in frozen_cells:
             if cell.receptor is not None:
                 cell._observation = cell.receptor.extract(obs)
+            elif cell.children:
+                # 冻结的 parent cell 从 children 的 μ 获取 observation
+                cell._observation = torch.cat([
+                    c.mu[:c.genome.pi_bandwidth] for c in cell.children
+                ])
             cell.dormant_step()
             cell.record_error()
 
@@ -237,14 +242,18 @@ class System:
                 print(f"  [step={self.step_count}] EXPAND-STAGNATION "
                       f"(cells={len(self.cells)})")
             else:
-                cell.freeze()
-                # 冻结时断开所有 peer link — 休眠 cell 不需要 link
-                self.link_endpoints = [
-                    (link, a, b) for link, a, b in self.link_endpoints
-                    if a is not cell and b is not cell
-                ]
-                cell.peers.clear()
-                print(f"  [step={self.step_count}] FREEZE (stagnant, can't expand)")
+                # 无法 EXPAND → 尝试 DEEPEN（纵向加深）— spec §5.7
+                if (self._get_depth(cell) < self.config.max_depth
+                        and len(self.cells) < self.config.max_cells):
+                    self._deepen(cell)
+                else:
+                    cell.freeze()
+                    self.link_endpoints = [
+                        (link, a, b) for link, a, b in self.link_endpoints
+                        if a is not cell and b is not cell
+                    ]
+                    cell.peers.clear()
+                    print(f"  [step={self.step_count}] FREEZE (stagnant, can't expand/deepen)")
 
         # 快照当前 cells 列表，避免迭代时 _expand 内部 append 导致重复处理
         cells_snapshot = list(self.cells)
@@ -437,6 +446,8 @@ class System:
         for cell in cells_to_remove:
             if len(self.cells) > 1:
                 self._recycle(cell)
+        # 清理失去所有 children 的孤儿 parent
+        self._cleanup_orphan_parents()
 
     def _recycle(self, cell: Cell):
         """回收 Cell — spec §6.4"""
@@ -492,6 +503,8 @@ class System:
             return False
 
         # Warmup 完成 — 检查阈值
+        if cell._baseline_mean is None or cell._baseline_std is None:
+            return False
         threshold = (cell._baseline_mean +
                      self.config.expand_z_threshold * cell._baseline_std)
         return variance > threshold
@@ -639,6 +652,79 @@ class System:
                 first_child = child
 
         return first_child
+
+    def _cleanup_orphan_parents(self):
+        """清理失去所有 children 的 parent cell"""
+        cell_set = {id(c) for c in self.cells}
+        to_remove = []
+        for cell in self.cells:
+            if cell.children and not any(id(c) in cell_set for c in cell.children):
+                to_remove.append(cell)
+        for cell in to_remove:
+            for child in cell.children:
+                if child.parent is cell:
+                    child.parent = None
+            cell.children.clear()
+            self.link_endpoints = [
+                (link, a, b) for link, a, b in self.link_endpoints
+                if a is not cell and b is not cell
+            ]
+            cell.peers.clear()
+            self.cells.remove(cell)
+            print(f"  [step={self.step_count}] RECYCLE-ORPHAN-PARENT (cells={len(self.cells)})")
+
+    def _deepen(self, cell: Cell) -> Cell | None:
+        """DEEPEN 纵向加深 — spec §5.7
+
+        创建 parent cell 观察 cell 的 μ[:pi_bandwidth]，
+        形成 PC 层级（parent 预测 child 的公开表征）。
+
+        注意：代码中 parent 是"由 cell 分裂产出的"，
+        但在 PC 层级中 parent 是 cell 的上层（更抽象）。
+        """
+        if self._get_depth(cell) >= self.config.max_depth:
+            return None
+        if len(self.cells) >= self.config.max_cells:
+            return None
+
+        from src.genome import build_generative_model
+
+        # parent 基因组从 child 变异
+        parent_genome = mutate_numeric(cell.genome)
+        # parent 观察 child 的公开 μ
+        parent_obs_dim = cell.genome.pi_bandwidth
+
+        parent = Cell(
+            genome=parent_genome,
+            receptor=None,
+            device=self.device,
+        )
+        # 重建 pc_layers 使 obs_dim 匹配 child.pi_bandwidth
+        parent.pc_layers = build_generative_model(
+            parent_genome, parent_obs_dim, device=self.device
+        )
+
+        # 建立 PC 层级关系
+        parent.children = [cell]
+        cell.parent = parent
+
+        # 重置 child 的停滞计数
+        cell._plateau_steps = 0
+
+        self.cells.append(parent)
+        print(f"  [step={self.step_count}] DEEPEN "
+              f"(child→parent, depth={self._get_depth(cell)}, "
+              f"cells={len(self.cells)})")
+        return parent
+
+    def _get_depth(self, cell: Cell) -> int:
+        """计算 cell 的祖先深度 — DEEPEN 深度限制用"""
+        depth = 0
+        current = cell
+        while current.parent is not None:
+            depth += 1
+            current = current.parent
+        return depth
 
     def predict(self) -> torch.Tensor:
         """获取 root Cell 的当前预测重建"""
