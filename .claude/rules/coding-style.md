@@ -14,6 +14,12 @@
 - 所有公开函数必须有类型注解
 - 注释解释"为什么"，代码解释"是什么"
 
+## 设备管理
+- 模型和实验代码默认使用 CUDA：`device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')`
+- 模型 `.to(device)`，数据 `.to(device)`
+- `register_buffer` 的 tensor 自动跟随设备
+- 单元测试可用 CPU，实验脚本必须用 GPU
+
 ## 依赖
 - PyTorch 是核心框架
 - 不使用自定义 CUDA kernel

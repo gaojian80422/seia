@@ -66,10 +66,16 @@ PROGRESS.md 是状态快照，不是 devlog 副本。
 - 每个机制必须独立可测
 - 变量名与 spec 术语一致
 
+## CUDA 规则
+- **所有模型和实验代码必须默认使用 CUDA**（`device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')`）
+- 模型创建后必须 `.to(device)`
+- 数据加载后必须 `.to(device)`
+- `register_buffer` 的 tensor 会自动跟随模型设备，无需额外处理
+- 单元测试可以在 CPU 上运行（速度快），但实验脚本（experiments/）必须用 GPU
+
 ## 测试规则
 - 每个机制必须独立可测
 - 实验日志记录关键指标并保存到 `devlog/log/` 文件中
-- 回归测试
 
 ## 入库相关
 - 使用 git mv 可跟踪，该文件确实要删除除外
