@@ -20,6 +20,13 @@
 - `register_buffer` 的 tensor 自动跟随设备
 - 单元测试可用 CPU，实验脚本必须用 GPU
 
+## 实验日志
+- 所有实验脚本（experiments/）必须同时输出到 stdout 和日志文件（`devlog/log/<实验名>.log`）
+- 使用 logging 或 tee 方式确保即使进程被杀也有部分输出
+- 标准模式：脚本开头设置 `tee_logger`，所有 print 同时写文件
+- JSON 数据文件保存到 `devlog/log/<实验名>.json`
+- 图表保存到 `devlog/log/<实验名>.png`
+
 ## 依赖
 - PyTorch 是核心框架
 - 不使用自定义 CUDA kernel

@@ -10,14 +10,37 @@ import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+import logging
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from src.models import _knn_edges_with_weights, MessagePassLayer
 from torchvision import datasets, transforms
 
+# 日志：同时输出到 stdout 和文件
+os.makedirs('devlog/log', exist_ok=True)
+LOG_PATH = 'devlog/log/v6-mnist-growing.log'
+logging.basicConfig(
+    level=logging.INFO,
+    format='%(message)s',
+    handlers=[
+        logging.FileHandler(LOG_PATH, mode='w'),
+        logging.StreamHandler(sys.stdout),
+    ]
+)
+log = logging.getLogger(__name__)
+
+
+def log_print(msg: str):
+    """同时输出到 stdout 和日志文件，立即 flush。"""
+    log.info(msg)
+    for h in log.handlers:
+        h.flush()
+
+
 DEVICE = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
-print(f"Device: {DEVICE}")
+log_print(f"Device: {DEVICE}")
+log_print(f"Log file: {LOG_PATH}")
 
 
 def load_mnist(data_dir='data'):
@@ -198,8 +221,8 @@ def run_mnist_experiment(model_type: str, n_nodes: int,
                     correct += 1
         acc = correct / total_eval
         phase_accs[f'phase{phase_idx+1}_{n_classes}cls'] = acc
-        print(f"    Phase {phase_idx+1} ({n_classes} cls): acc={acc:.3f}, "
-              f"nodes={node_history[-1]}")
+        log_print(f"    Phase {phase_idx+1} ({n_classes} cls): acc={acc:.3f}, "
+                  f"nodes={node_history[-1]}")
 
     return {
         'losses': all_losses,
@@ -216,15 +239,14 @@ def main():
     results = {'fixed-3': [], 'fixed-6': [], 'fixed-12': [], 'growing': []}
 
     for seed in range(N_SEEDS):
-        print(f"\n=== seed={seed} ===")
+        log_print(f"\n=== seed={seed} ===")
         for name, mt, nn in [('fixed-3', 'fixed', 3), ('fixed-6', 'fixed', 6),
                               ('fixed-12', 'fixed', 12), ('growing', 'growing', 12)]:
-            print(f"  {name}:")
+            log_print(f"  {name}:")
             r = run_mnist_experiment(model_type=mt, n_nodes=nn, seed=seed)
             results[name].append(r)
 
     # 保存
-    os.makedirs('devlog/log', exist_ok=True)
     save = {}
     for name, runs in results.items():
         save[name] = [{'phase_accs': r['phase_accs'], 'avg_nodes': r['avg_nodes'],
@@ -233,32 +255,30 @@ def main():
         json.dump(save, f, indent=2)
 
     # 汇总
-    print("\n" + "=" * 90)
-    print("MNIST Progressive Growing Validation")
-    print("=" * 90)
     phase_keys = ['phase1_2cls', 'phase2_4cls', 'phase3_7cls', 'phase4_10cls']
-    print(f"{'Model':<12} {'AvgN':>6}", end="")
+    header = f"\n{'='*90}\nMNIST Progressive Growing Validation\n{'='*90}\n"
+    line = f"{'Model':<12} {'AvgN':>6}"
     for pk in phase_keys:
-        print(f"  {pk:>14}", end="")
-    print()
-    print("-" * 90)
+        line += f"  {pk:>14}"
+    header += line + "\n" + "-" * 90
+    log_print(header)
 
     for name in ['fixed-3', 'fixed-6', 'fixed-12', 'growing']:
         runs = results[name]
         avg_n = np.mean([r['avg_nodes'] for r in runs])
-        print(f"{name:<12} {avg_n:>6.1f}", end="")
+        line = f"{name:<12} {avg_n:>6.1f}"
         for pk in phase_keys:
             acc = np.mean([r['phase_accs'][pk] for r in runs])
-            print(f"  {acc:>14.3f}", end="")
-        print()
+            line += f"  {acc:>14.3f}"
+        log_print(line)
 
-    print("\n--- Efficiency ---")
     g_acc = np.mean([r['phase_accs']['phase4_10cls'] for r in results['growing']])
     g_n = np.mean([r['avg_nodes'] for r in results['growing']])
     f12_acc = np.mean([r['phase_accs']['phase4_10cls'] for r in results['fixed-12']])
-    print(f"growing:  10cls acc={g_acc:.3f}, avg nodes={g_n:.1f}")
-    print(f"fixed-12: 10cls acc={f12_acc:.3f}, avg nodes=12.0")
-    print(f"Node ratio: {g_n/12*100:.0f}%  Acc gap: {(f12_acc-g_acc)*100:+.1f}%")
+    log_print(f"\n--- Efficiency ---")
+    log_print(f"growing:  10cls acc={g_acc:.3f}, avg nodes={g_n:.1f}")
+    log_print(f"fixed-12: 10cls acc={f12_acc:.3f}, avg nodes=12.0")
+    log_print(f"Node ratio: {g_n/12*100:.0f}%  Acc gap: {(f12_acc-g_acc)*100:+.1f}%")
 
     # 画图
     try:
@@ -310,9 +330,9 @@ def main():
 
         fig.tight_layout()
         fig.savefig('devlog/log/v6-mnist-growing.png', dpi=150, bbox_inches='tight')
-        print("\nPlot -> devlog/log/v6-mnist-growing.png")
+        log_print("\nPlot -> devlog/log/v6-mnist-growing.png")
     except ImportError:
-        print("matplotlib unavailable")
+        log_print("matplotlib unavailable")
 
 
 if __name__ == '__main__':
