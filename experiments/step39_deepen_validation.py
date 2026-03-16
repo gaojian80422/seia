@@ -111,7 +111,7 @@ def main():
 
     # 使用较小的 obs_dim 加速 receptor 缩小到 DEEPEN 触发阈值
     # Rule110 width=8 → obs_dim=16 → 几轮 EXPAND 后 receptor 到最小
-    steps = 2000
+    steps = 1000
     obs_dim = 16
     rule110_width = 8
 
