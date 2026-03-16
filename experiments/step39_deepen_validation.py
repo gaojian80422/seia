@@ -20,16 +20,27 @@ from src.data import Rule110Generator
 from src.receptor import ObservationFrame
 
 
-def run_pipeline(steps: int, max_depth: int, label: str) -> dict:
+def run_pipeline(steps: int, max_depth: int, label: str,
+                 obs_dim: int = 64, rule110_width: int = 32) -> dict:
     """运行 Rule110 管线"""
     torch.manual_seed(42)
-    gen = Rule110Generator(width=32)
-    obs_dim = 64  # [current|next]
+    gen = Rule110Generator(width=rule110_width)
 
-    config = SystemConfig(device="cpu", max_depth=max_depth)
+    from src.genome import DevelopmentalGene
+    # 高 freeze_fm_min 使 cell 更难被判为"收敛"，更容易进入停滞→DEEPEN 路径
+    dev = DevelopmentalGene(
+        freeze_fm_min=0.5,        # 大幅提高冻结门槛
+        freeze_patience=30,       # 更快检测平台期
+        expand_aggression=0.3,
+    )
+    config = SystemConfig(
+        device="auto", max_depth=max_depth,
+        min_receptor_length=4,
+    )
     seed = Genome(
         layers=[LayerGene("linear", out_features=8, activation="none")],
         width=8,
+        developmental=dev,
     )
     system = System(obs_dim=obs_dim, config=config, seed_genome=seed)
 
@@ -98,15 +109,21 @@ def main():
     print("Step 39: DEEPEN 验证 — Rule110 管线")
     print("=" * 60)
 
-    steps = 1500
+    # 使用较小的 obs_dim 加速 receptor 缩小到 DEEPEN 触发阈值
+    # Rule110 width=8 → obs_dim=16 → 几轮 EXPAND 后 receptor 到最小
+    steps = 2000
+    obs_dim = 16
+    rule110_width = 8
 
     # A) 无 DEEPEN（max_depth=0）
-    print("\n--- A) 无 DEEPEN (max_depth=0) ---")
-    r_no = run_pipeline(steps, max_depth=0, label="无DEEPEN")
+    print(f"\n--- A) 无 DEEPEN (max_depth=0, obs_dim={obs_dim}) ---")
+    r_no = run_pipeline(steps, max_depth=0, label="无DEEPEN",
+                        obs_dim=obs_dim, rule110_width=rule110_width)
 
     # B) 有 DEEPEN（max_depth=3）
-    print("\n--- B) 有 DEEPEN (max_depth=3) ---")
-    r_yes = run_pipeline(steps, max_depth=3, label="有DEEPEN")
+    print(f"\n--- B) 有 DEEPEN (max_depth=3, obs_dim={obs_dim}) ---")
+    r_yes = run_pipeline(steps, max_depth=3, label="有DEEPEN",
+                        obs_dim=obs_dim, rule110_width=rule110_width)
 
     # 汇总
     print("\n" + "=" * 60)

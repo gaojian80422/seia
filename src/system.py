@@ -131,14 +131,16 @@ class System:
         for t in range(self.config.max_inference_steps):
             mu_old = {id(cell): cell.mu.clone() for cell in cells}
 
-            # Phase A: 协调者更新 observation + 计算 ε
+            # Phase A: parent 更新 observation + 计算 ε
             for cell in cells:
                 if cell.children:
-                    cell._observation = torch.cat([
-                        mu_old[id(c)][:c.genome.pi_bandwidth]
-                        for c in cell.children
-                        if id(c) in cell_ids
-                    ])
+                    # parent 观察所有 children 的 μ（含 frozen）
+                    child_mus = []
+                    for c in cell.children:
+                        mu = mu_old[id(c)] if id(c) in cell_ids else c.mu
+                        child_mus.append(mu[:c.genome.pi_bandwidth])
+                    if child_mus:
+                        cell._observation = torch.cat(child_mus)
                 cell.compute_all_epsilons()
 
             # Phase B: 更新所有 μ
@@ -654,11 +656,16 @@ class System:
         return first_child
 
     def _cleanup_orphan_parents(self):
-        """清理失去所有 children 的 parent cell"""
+        """清理失去所有 children 的 parent cell，并修剪已移除的 children 引用"""
         cell_set = {id(c) for c in self.cells}
+        # 先修剪所有 parent 的 children 列表（移除不再存在的引用）
+        for cell in self.cells:
+            if cell.children:
+                cell.children = [c for c in cell.children if id(c) in cell_set]
+        # 再清理没有 children 的 parent
         to_remove = []
         for cell in self.cells:
-            if cell.children and not any(id(c) in cell_set for c in cell.children):
+            if cell.receptor is None and not cell.children:
                 to_remove.append(cell)
         for cell in to_remove:
             for child in cell.children:
