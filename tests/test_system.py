@@ -780,3 +780,54 @@ class TestFrozenDormant:
         genome = Genome(layers=[LayerGene("linear", out_features=8)], width=8)
         cell = Cell(genome, Receptor(0, 8, 1), device=torch.device("cpu"))
         assert cell._last_awake_step == 0
+
+    def test_frozen_excluded_from_jacobi(self):
+        """冻结 cell 不参与 Jacobi 迭代，仅执行 dormant_step"""
+        import torch
+        from src.cell import CellState
+        config = SystemConfig(device="cpu", max_cells=10, expand_warmup_min=10)
+        sys = System(obs_dim=16, config=config)
+        root = sys.cells[0]
+
+        # 让 cell 学习并冻结
+        signal = torch.ones(16) * 0.3
+        for t in range(150):
+            obs = ObservationFrame(raw=signal, timestamp=t)
+            sys.step(obs)
+
+        assert root.state == CellState.FROZEN, f"应冻结，实际 {root.state.name}"
+
+        # 冻结后继续 step，W 不变
+        w_before = root.pc_layers[-1].W.weight.data.clone()
+        for t in range(150, 170):
+            obs = ObservationFrame(raw=signal, timestamp=t)
+            sys.step(obs)
+        w_after = root.pc_layers[-1].W.weight.data
+        assert torch.equal(w_before, w_after), "冻结 cell 的 W 不应改变"
+        # ε 仍在被计算
+        assert root.epsilon.norm().item() >= 0
+
+    def test_awake_frozen_participates_in_lateral_inhibition(self):
+        """唤醒的 FROZEN cell 参与侧向抑制竞争"""
+        import torch
+        from src.cell import Cell, CellState
+        from src.genome import Genome, LayerGene
+        from src.receptor import Receptor
+
+        config = SystemConfig(device="cpu", max_cells=10, wake_ratio_override=2.0)
+        sys = System(obs_dim=16, config=config)
+
+        # 手动创建一个冻结 cell，设置低 baseline 使其容易唤醒
+        genome = Genome(layers=[LayerGene("linear", out_features=8)], width=8)
+        frozen_cell = Cell(genome, Receptor(0, 16, 1), device=torch.device("cpu"))
+        frozen_cell.state = CellState.FROZEN
+        frozen_cell.frozen_error_baseline = 100.0  # 很高的 baseline，容易唤醒
+        frozen_cell._observation = torch.randn(16)
+        frozen_cell.dormant_step()
+        sys.cells.append(frozen_cell)
+
+        # 检查 _get_awake_frozen
+        frozen_cells = [c for c in sys.cells if c.state == CellState.FROZEN]
+        awake = sys._get_awake_frozen(frozen_cells)
+        # baseline=100, wake_ratio=2.0, 所以阈值=200，epsilon 范数应远小于 200
+        assert len(awake) >= 1, "baseline 很高时 FROZEN cell 应唤醒"

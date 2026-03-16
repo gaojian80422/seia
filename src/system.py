@@ -49,47 +49,57 @@ class System:
 
     def step(self, obs: ObservationFrame):
         """单步五阶段 — spec §10.1"""
-        # obs device 统一（local copy 避免修改传入对象）
         raw = obs.raw.to(self.device)
         obs = ObservationFrame(raw=raw, timestamp=obs.timestamp)
 
-        # 记录推理前 mu（用于 mu_change_history）
-        mu_before = {id(c): c.mu.clone() for c in self.cells}
+        # 分离 ACTIVE/非FROZEN 和 FROZEN cell
+        active_cells = [c for c in self.cells if c.state != CellState.FROZEN]
+        frozen_cells = [c for c in self.cells if c.state == CellState.FROZEN]
 
-        # Phase 2: 推理（含 Phase 1 感受）— spec §10.1.1
+        # Phase 1+2(FROZEN): 休眠处理 — 感受 + dormant_step
+        for cell in frozen_cells:
+            if cell.receptor is not None:
+                cell._observation = cell.receptor.extract(obs)
+            cell.dormant_step()
+            cell.record_error()
+
+        # 记录推理前 mu（仅 ACTIVE 系 cell）
+        mu_before = {id(c): c.mu.clone() for c in active_cells}
+
+        # Phase 1+2(ACTIVE): 推理 — spec §10.1.1
         if self.config.inference_mode == "jacobi":
-            self._infer_jacobi(obs)
+            self._infer_jacobi(obs, active_cells)
         else:
-            self._infer_autonomous(obs)
+            self._infer_autonomous(obs, active_cells)
 
-        # 记录 mu 变化量 — spec §6.2 SI 稳定性计算
-        for cell in self.cells:
+        # 记录 mu 变化量（仅 ACTIVE 系 cell）
+        for cell in active_cells:
             change = (cell.mu - mu_before[id(cell)]).norm().item()
             cell.mu_change_history.append(change)
 
-        # Phase 2.5: 侧向抑制 — 推理完成后、学习前执行，不干扰 PC 收敛 — spec §10.1.2
+        # Phase 2.5: 侧向抑制 — 唤醒的 FROZEN cell 也参与 — spec §10.1.2
+        awake_frozen = self._get_awake_frozen(frozen_cells)
+        participants = active_cells + awake_frozen
         processed = set()
-        for cell in self.cells:
+        for cell in participants:
             if id(cell) in processed:
                 continue
-            group = self._find_competition_group(cell)
+            group = self._find_competition_group_among(cell, participants)
             if len(group) > 1:
                 self._apply_lateral_inhibition(group)
             for c in group:
                 processed.add(id(c))
 
-        # Phase 3: 学习 — 所有 ACTIVE Cell + Link
-        for cell in self.cells:
-            if cell.state == CellState.ACTIVE:
-                cell.learn()
+        # Phase 3: 学习 — 仅 ACTIVE Cell + Link
+        for cell in active_cells:
+            cell.learn()
             cell.record_error()
         for link, cell_a, cell_b in self.link_endpoints:
             link.learn(cell_a.mu, cell_b.mu, lr=cell_a.genome.lr)
 
-        # Phase 3.5: 稳态可塑性 — 调节 gain 避免 tanh 饱和
-        for cell in self.cells:
-            if cell.state == CellState.ACTIVE:
-                cell.update_homeostasis()
+        # Phase 3.5: 稳态可塑性
+        for cell in active_cells:
+            cell.update_homeostasis()
 
         # Phase 4: 元学习（预留）
 
@@ -98,46 +108,50 @@ class System:
 
         self.step_count += 1
 
-    def _infer_jacobi(self, obs: ObservationFrame):
+    def _infer_jacobi(self, obs: ObservationFrame,
+                      cells: list[Cell] | None = None):
         """Jacobi 模式推理 — spec §10.1.1 模式 A
 
-        μ_old 快照保证顺序无关。
+        μ_old 快照保证顺序无关。仅对指定 cells（默认所有）执行。
         """
+        if cells is None:
+            cells = self.cells
+        cell_ids = {id(c) for c in cells}
+
         # Phase 1: 叶子 Cell 感受
-        for cell in self.cells:
+        for cell in cells:
             if cell.receptor is not None:
                 cell._observation = cell.receptor.extract(obs)
 
         for t in range(self.config.max_inference_steps):
-            # 快照所有 Cell 的最高层 μ
-            mu_old = {id(cell): cell.mu.clone() for cell in self.cells}
+            mu_old = {id(cell): cell.mu.clone() for cell in cells}
 
-            # Phase A: 协调者更新 observation + 所有 Cell 计算 ε
-            # parent/children 关系由 COORDINATE 操作设置（spec §5.5，尚未实现）
-            # EXPAND 产生的是 peer 关系（通过 link_endpoints 维护）
-            for cell in self.cells:
+            # Phase A: 协调者更新 observation + 计算 ε
+            for cell in cells:
                 if cell.children:
                     cell._observation = torch.cat([
                         mu_old[id(c)][:c.genome.pi_bandwidth]
                         for c in cell.children
+                        if id(c) in cell_ids
                     ])
                 cell.compute_all_epsilons()
 
             # Phase B: 更新所有 μ
-            for cell in self.cells:
+            for cell in cells:
                 top_down = None
-                if cell.parent is not None:
+                if cell.parent is not None and id(cell.parent) in cell_ids:
                     parent = cell.parent
                     bw = cell.genome.pi_bandwidth
                     offset = parent.child_offset(cell)
                     top_down = torch.zeros(cell.genome.width, device=self.device)
                     top_down[:bw] = parent.epsilon[offset:offset + bw]
-                # 恢复为快照值再更新（Jacobi 语义）
                 cell.mu = mu_old[id(cell)]
                 cell.update_all_mus(top_down=top_down)
 
-            # Phase C: Peer Link 交换
+            # Phase C: Peer Link 交换（仅双端都在 cells 中的 link）
             for link, cell_a, cell_b in self.link_endpoints:
+                if id(cell_a) not in cell_ids or id(cell_b) not in cell_ids:
+                    continue
                 bw = link.genome.bandwidth
                 mu_a_new, mu_b_new = link.exchange(
                     mu_old[id(cell_a)], mu_old[id(cell_b)])
@@ -147,28 +161,34 @@ class System:
             # 收敛判定
             max_change = max(
                 (cell.mu - mu_old[id(cell)]).norm().item()
-                for cell in self.cells
-            )
+                for cell in cells
+            ) if cells else 0.0
             if max_change < self.config.convergence_threshold:
                 break
 
-    def _infer_autonomous(self, obs: ObservationFrame):
-        """Autonomous 模式推理 — spec §10.1.1 模式 B
+    def _infer_autonomous(self, obs: ObservationFrame,
+                          cells: list[Cell] | None = None):
+        """Autonomous 模式推理 — spec §10.1.1 模式 B"""
+        if cells is None:
+            cells = self.cells
+        cell_ids = {id(c) for c in cells}
 
-        每个 Cell 独立运行完整推理循环，无全局同步。
-        """
-        for cell in self.cells:
+        for cell in cells:
             if cell.receptor is not None:
                 cell.infer(obs, steps=cell.genome.inference_steps)
             elif cell.children:
-                child_obs = torch.cat([
-                    c.public_mu() for c in cell.children
-                ])
-                cell.infer(observation=child_obs,
-                           steps=cell.genome.inference_steps)
+                active_children = [c for c in cell.children if id(c) in cell_ids]
+                if active_children:
+                    child_obs = torch.cat([
+                        c.public_mu() for c in active_children
+                    ])
+                    cell.infer(observation=child_obs,
+                               steps=cell.genome.inference_steps)
 
-        # 推理后一次 peer 交换
+        # 推理后一次 peer 交换（仅双端都在 cells 中）
         for link, cell_a, cell_b in self.link_endpoints:
+            if id(cell_a) not in cell_ids or id(cell_b) not in cell_ids:
+                continue
             bw = link.genome.bandwidth
             mu_a_new, mu_b_new = link.exchange(cell_a.mu, cell_b.mu)
             cell_a.mu[:bw] = mu_a_new[:bw]
@@ -607,6 +627,35 @@ class System:
         if cell.receptor is None:
             return group
         for other in self.cells:
+            if other is cell or other.receptor is None:
+                continue
+            overlap = self._receptor_overlap(cell.receptor, other.receptor)
+            if overlap > 0.3:
+                group.append(other)
+        return group
+
+    def _get_awake_frozen(self, frozen_cells: list[Cell]) -> list[Cell]:
+        """返回当前步应唤醒的 FROZEN cell 列表 — spec §4.4"""
+        awake = []
+        for cell in frozen_cells:
+            if cell.frozen_error_baseline is None or cell.frozen_error_baseline < 1e-8:
+                continue
+            current_err = cell.epsilon.norm().item()
+            wake_ratio = (self.config.wake_ratio_override
+                          if self.config.wake_ratio_override is not None
+                          else cell.genome.developmental.wake_ratio)
+            if current_err < cell.frozen_error_baseline * wake_ratio:
+                cell._last_awake_step = self.step_count
+                awake.append(cell)
+        return awake
+
+    def _find_competition_group_among(self, cell: Cell,
+                                       participants: list[Cell]) -> list[Cell]:
+        """在指定参与者范围内找竞争组 — spec §6.3"""
+        group = [cell]
+        if cell.receptor is None:
+            return group
+        for other in participants:
             if other is cell or other.receptor is None:
                 continue
             overlap = self._receptor_overlap(cell.receptor, other.receptor)
