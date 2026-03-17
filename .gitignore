@@ -20,6 +20,10 @@ data/
 # Checkpoints（所有位置）
 **/checkpoints/
 
+# log
+**/logs/
+**/log/
+
 # 对话导出
 exports/
 
