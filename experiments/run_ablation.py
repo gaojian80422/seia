@@ -70,6 +70,8 @@ def main():
         import matplotlib
         matplotlib.use('Agg')
         import matplotlib.pyplot as plt
+        plt.rcParams['font.sans-serif'] = ['WenQuanYi Micro Hei', 'DejaVu Sans']
+        plt.rcParams['axes.unicode_minus'] = False
         import numpy as np
 
         fig, axes = plt.subplots(1, 2, figsize=(14, 5))
