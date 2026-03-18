@@ -18,6 +18,7 @@
 | **51** | **Fashion-MNIST 3000ep** | 粒子(3.3Kp)84.9% > MLP-ref(13Kp)84.1%，优势跨数据集成立 |
 | **52** | **非图像数据 10Kep** | Wine粒子89% vs MLP 100%；HAR粒子90% vs MLP 92%——优势完全依赖空间局部性，粒子天然抗过拟合 |
 | **53** | **MDS特征嵌入** | Wine: MDS→97.2%(+36%)零额外参数；HAR: 固定MDS有害(-9%)，D+A(可学习)93.96%接近MLP 95.4% |
+| **54** | **MDS维度扫描+MNIST** | HAR: 16D MDS→90.8%(+2.1%超grid)；MNIST: grid>>MDS(-13.3%)，图像的物理空间>统计相关 |
 
 ## v6 阶段总结（2026-03-16）
 
@@ -48,8 +49,8 @@
 - [ ] **待验证数据集**：Spoken Digits (MFCC ~400D)、Gas Sensor Array (128D)、Letter Recognition (16D, 交叉点附近)、Covertype 子采样 (54D)
 
 ## 方法论积累
-- 共 60 条（devlog/methodology.md）
-- 关键新增：#60(MDS特征嵌入创造空间局部性，D+A混合最有效)
+- 共 61 条（devlog/methodology.md）
+- 关键新增：#61(anchor维度选择+天然空间优先)
 
 ## 并行项目
 - 边缘 LLM 推理处理器：`/root/gaojian/working/edge-llm/`（方向探索完成，待技术预研）
