@@ -1,0 +1,112 @@
+"""可生长粒子分类器 — 基于 FastParticleClassifier，支持按需生长
+
+核心区别：
+- positions 和 particle_embed 可动态扩展
+- n_particles 是动态属性，跟随实际粒子数
+- 共享参数（dim_proj, mp_layers, readout）不变
+"""
+import math
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+
+
+def _make_grid_anchors(d_in: int) -> torch.Tensor:
+    """输入空间的均匀网格锚点。"""
+    n_side = int(math.ceil(math.sqrt(d_in)))
+    gy, gx = torch.meshgrid(
+        torch.linspace(0, 1, n_side),
+        torch.linspace(0, 1, n_side), indexing='ij')
+    return torch.stack([gx.flatten(), gy.flatten()], dim=1)[:d_in]
+
+
+def _make_grid_positions(n: int) -> torch.Tensor:
+    """粒子的均匀网格初始位置。"""
+    n_side = int(math.ceil(math.sqrt(n)))
+    gy, gx = torch.meshgrid(
+        torch.linspace(0.05, 0.95, n_side),
+        torch.linspace(0.05, 0.95, n_side), indexing='ij')
+    return torch.stack([gx.flatten(), gy.flatten()], dim=1)[:n]
+
+
+class GrowingParticleClassifier(nn.Module):
+    """可生长粒子分类器。
+
+    从 n_init 个粒子开始，通过 grow() 按需添加粒子。
+    生长 = 扩展 positions 和 particle_embed 的行数。
+    共享参数（dim_proj, mp_layers, readout）不变。
+
+    参考 spec: docs/superpowers/specs/2026-03-20-particle-growth-design.md
+    """
+
+    def __init__(self, d_in: int = 784, n_classes: int = 10,
+                 n_init: int = 4, d_hidden: int = 16,
+                 radius: float = 0.3, perception_radius: float = 0.15,
+                 seed: int = 42):
+        super().__init__()
+        self.d_in = d_in
+        self.n_classes = n_classes
+        self.d_hidden = d_hidden
+        self.radius = radius
+        self.perception_radius = perception_radius
+
+        rng = torch.Generator().manual_seed(seed)
+
+        # 粒子独立参数（可生长）
+        init_pos = _make_grid_positions(n_init)
+        self.positions = nn.Parameter(init_pos.clone())
+        self.particle_embed = nn.Parameter(
+            torch.randn(n_init, d_hidden, generator=rng) * 0.1)
+
+        # 输入锚点（固定）
+        self.register_buffer('input_anchors', _make_grid_anchors(d_in))
+
+        # 共享参数（不随生长变化）
+        self.dim_proj = nn.Linear(1, d_hidden)
+        self.mp_layers = nn.ModuleList([
+            nn.Linear(d_hidden * 2, d_hidden) for _ in range(2)])
+        self.readout = nn.Sequential(
+            nn.Linear(d_hidden, d_hidden), nn.ReLU(),
+            nn.Linear(d_hidden, n_classes))
+
+        # 生长记录
+        self.growth_history: list[dict] = []
+
+    @property
+    def n_particles(self) -> int:
+        return self.positions.shape[0]
+
+    def _get_perception_weights(self) -> torch.Tensor:
+        """(N, d_in) 感知权重矩阵。"""
+        diff = self.positions.unsqueeze(1) - self.input_anchors.unsqueeze(0)
+        dist = torch.norm(diff + 1e-8, dim=-1)
+        temperature = self.perception_radius * 0.3
+        return torch.softmax(-dist / temperature, dim=1)
+
+    def _get_adjacency(self) -> torch.Tensor:
+        """(N, N) 邻接矩阵。"""
+        diff = self.positions.unsqueeze(0) - self.positions.unsqueeze(1)
+        dist = torch.norm(diff + 1e-8, dim=-1)
+        temperature = self.radius * 0.15
+        adj = torch.sigmoid((self.radius - dist) / temperature)
+        adj = adj * (1 - torch.eye(self.n_particles, device=adj.device))
+        return adj
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        """x: (batch, d_in) → (batch, n_classes)"""
+        x_per_dim = x.unsqueeze(-1)                    # (B, d_in, 1)
+        dim_features = self.dim_proj(x_per_dim)         # (B, d_in, d_hidden)
+        pw = self._get_perception_weights()             # (N, d_in)
+        h = torch.einsum('nd,bde->bne', pw, dim_features)  # (B, N, d_hidden)
+        h = h + self.particle_embed.unsqueeze(0)
+        h = F.relu(h)
+
+        adj = self._get_adjacency()
+        degree = adj.sum(dim=1, keepdim=True).clamp(min=1)
+        adj_norm = adj / degree
+        for mp_layer in self.mp_layers:
+            neighbor_h = torch.matmul(adj_norm, h)       # (B, N, d_hidden)
+            combined = torch.cat([h, neighbor_h], dim=-1) # (B, N, 2*d_hidden)
+            h = F.relu(mp_layer(combined))
+
+        return self.readout(h.mean(dim=1))               # (B, n_classes)
