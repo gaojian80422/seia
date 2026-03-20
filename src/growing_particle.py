@@ -242,8 +242,12 @@ class GrowthController:
         return epoch % self.check_interval == 0
 
     def should_grow(self) -> bool:
-        """当前检查点是否应该触发生长（精度改善不足）。"""
+        """当前检查点是否应该触发生长（精度改善不足）。
+
+        只看最近一个窗口（check_interval 内的数据），检查后总是清空。
+        """
         if len(self._acc_history) < 10:
+            self._acc_history = []  # 数据不足也清空，避免跨窗口累积
             return False
         half = len(self._acc_history) // 2
         first_accs = [a for _, a in self._acc_history[:half]]
@@ -252,10 +256,8 @@ class GrowthController:
         second_mean = sum(second_accs) / len(second_accs)
 
         improvement = (second_mean - first_mean) / (first_mean + 1e-8)
-        should = improvement < self.improve_threshold
-        if should:
-            self._acc_history = []  # 只在触发生长时重置
-        return should
+        self._acc_history = []  # 总是清空，确保下次只看新窗口
+        return improvement < self.improve_threshold
 
     def record_growth(self, epoch: int, acc_before: float) -> None:
         """记录生长事件。"""
