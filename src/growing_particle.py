@@ -145,3 +145,51 @@ class GrowingParticleClassifier(nn.Module):
             'parent_pos': parent_pos.cpu().tolist(),
             'new_pos': new_pos.cpu().tolist(),
         })
+
+    @torch.no_grad()
+    def find_worst_particle(self, x: torch.Tensor, y: torch.Tensor,
+                            batch_size: int = 512) -> int:
+        """找到覆盖区域预测误差最高的粒子。
+
+        每个样本被分配到感知权重最高的粒子（"最近粒子"），
+        然后累积该粒子的平均 loss。返回平均 loss 最高的粒子索引。
+
+        Args:
+            x: (n_samples, d_in) 输入
+            y: (n_samples,) 标签
+            batch_size: 分批计算避免 OOM
+        Returns:
+            误差最高的粒子索引
+        """
+        was_training = self.training
+        self.eval()
+        try:
+            pw = self._get_perception_weights()  # (N, d_in)
+
+            particle_errors = torch.zeros(self.n_particles, device=x.device)
+            particle_counts = torch.zeros(self.n_particles, device=x.device)
+
+            for i in range(0, len(x), batch_size):
+                xb = x[i:i + batch_size]
+                yb = y[i:i + batch_size]
+                logits = self(xb)  # (B, n_classes)
+                per_sample_loss = F.cross_entropy(logits, yb, reduction='none')  # (B,)
+
+                # 每个样本的输入加权 → 哪个粒子与该样本最相关
+                # xb: (B, d_in), pw: (N, d_in)
+                # affinity[b, n] = sum(pw[n, :] * xb[b, :])
+                affinity = torch.matmul(xb, pw.t())  # (B, N)
+                assignments = affinity.argmax(dim=1)  # (B,)
+
+                # 累积每个粒子的误差
+                for n in range(self.n_particles):
+                    mask = (assignments == n)
+                    if mask.any():
+                        particle_errors[n] += per_sample_loss[mask].sum()
+                        particle_counts[n] += mask.sum()
+
+            avg_errors = particle_errors / particle_counts.clamp(min=1)
+            return avg_errors.argmax().item()
+        finally:
+            if was_training:
+                self.train()

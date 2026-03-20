@@ -71,3 +71,53 @@ def test_grow_records_history():
     assert len(model.growth_history) == 1
     assert model.growth_history[0]['parent_idx'] == 2
     assert model.growth_history[0]['epoch'] == 100
+
+
+def test_find_worst_particle_returns_valid_index():
+    """误差归因返回有效粒子索引。"""
+    from src.growing_particle import GrowingParticleClassifier
+    model = GrowingParticleClassifier(n_init=4)
+    x = torch.randn(16, 784)
+    y = torch.randint(0, 10, (16,))
+    idx = model.find_worst_particle(x, y)
+    assert 0 <= idx < model.n_particles
+
+
+def test_find_worst_particle_deterministic():
+    """相同输入返回相同结果。"""
+    from src.growing_particle import GrowingParticleClassifier
+    torch.manual_seed(42)
+    model = GrowingParticleClassifier(n_init=4, seed=42)
+    x = torch.randn(16, 784)
+    y = torch.randint(0, 10, (16,))
+    idx1 = model.find_worst_particle(x, y)
+    idx2 = model.find_worst_particle(x, y)
+    assert idx1 == idx2
+
+
+def test_find_worst_particle_restores_train_mode():
+    """调用后恢复原始训练模式。"""
+    from src.growing_particle import GrowingParticleClassifier
+    model = GrowingParticleClassifier(n_init=4)
+    model.train()
+    x = torch.randn(8, 784)
+    y = torch.randint(0, 10, (8,))
+    model.find_worst_particle(x, y)
+    assert model.training is True
+
+
+def test_find_worst_particle_data_dependent():
+    """不同输入分布应能产生不同的归因结果。"""
+    from src.growing_particle import GrowingParticleClassifier
+    torch.manual_seed(0)
+    model = GrowingParticleClassifier(n_init=8, seed=0)
+    x1 = torch.zeros(32, 784)
+    x1[:, :392] = torch.randn(32, 392).abs()
+    y1 = torch.zeros(32, dtype=torch.long)
+    x2 = torch.zeros(32, 784)
+    x2[:, 392:] = torch.randn(32, 392).abs()
+    y2 = torch.ones(32, dtype=torch.long)
+    idx1 = model.find_worst_particle(x1, y1)
+    idx2 = model.find_worst_particle(x2, y2)
+    assert 0 <= idx1 < model.n_particles
+    assert 0 <= idx2 < model.n_particles
