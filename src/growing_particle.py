@@ -110,3 +110,38 @@ class GrowingParticleClassifier(nn.Module):
             h = F.relu(mp_layer(combined))
 
         return self.readout(h.mean(dim=1))               # (B, n_classes)
+
+    def grow(self, parent_idx: int, epoch: int = 0,
+             pos_sigma: float = 0.1, embed_sigma: float = 0.01) -> None:
+        """在 parent_idx 粒子附近生成一个新粒子。
+
+        Args:
+            parent_idx: 父粒子索引
+            epoch: 当前 epoch（记录用）
+            pos_sigma: 位置扰动标准差（spec: 0.1，接近 perception_radius）
+            embed_sigma: 嵌入扰动标准差（spec: 0.01）
+        """
+        device = self.positions.device
+
+        # 新位置：父粒子 + 随机扰动，clamp 到 [0, 1]
+        parent_pos = self.positions.data[parent_idx].clone()
+        new_pos = (parent_pos + torch.randn(2, device=device) * pos_sigma).clamp(0, 1)
+
+        # 新嵌入：克隆父粒子 + 小噪声
+        parent_embed = self.particle_embed.data[parent_idx].clone()
+        new_embed = parent_embed + torch.randn(self.d_hidden, device=device) * embed_sigma
+
+        # 扩展参数（需要重新创建 nn.Parameter）
+        new_positions = torch.cat([self.positions.data, new_pos.unsqueeze(0)], dim=0)
+        new_embeds = torch.cat([self.particle_embed.data, new_embed.unsqueeze(0)], dim=0)
+        self.positions = nn.Parameter(new_positions)
+        self.particle_embed = nn.Parameter(new_embeds)
+
+        # 记录
+        self.growth_history.append({
+            'epoch': epoch,
+            'parent_idx': parent_idx,
+            'new_idx': self.n_particles - 1,
+            'parent_pos': parent_pos.cpu().tolist(),
+            'new_pos': new_pos.cpu().tolist(),
+        })
