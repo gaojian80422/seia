@@ -121,3 +121,58 @@ def test_find_worst_particle_data_dependent():
     idx2 = model.find_worst_particle(x2, y2)
     assert 0 <= idx1 < model.n_particles
     assert 0 <= idx2 < model.n_particles
+
+
+def test_controller_no_grow_during_cooldown():
+    """cooldown 期间不触发生长。"""
+    from src.growing_particle import GrowthController
+    ctrl = GrowthController(check_interval=100, cooldown=200)
+    # 模拟生长刚发生
+    ctrl.record_growth(epoch=100, acc_before=0.5)
+    # cooldown 期间
+    assert ctrl.should_check(epoch=200) is False
+    assert ctrl.should_check(epoch=299) is False
+    # cooldown 结束后
+    assert ctrl.should_check(epoch=300) is True
+
+
+def test_controller_triggers_growth():
+    """精度改善不足时触发生长。"""
+    from src.growing_particle import GrowthController
+    ctrl = GrowthController(check_interval=100, improve_threshold=0.01)
+    # 模拟两个窗口的精度记录
+    for ep in range(100):
+        ctrl.record_acc(epoch=ep, acc=0.80)
+    assert ctrl.should_grow() is True  # 精度没变，改善 = 0
+
+
+def test_controller_no_growth_when_improving():
+    """精度持续改善时不触发。"""
+    from src.growing_particle import GrowthController
+    ctrl = GrowthController(check_interval=100, improve_threshold=0.01)
+    for ep in range(100):
+        ctrl.record_acc(epoch=ep, acc=0.70 + 0.002 * ep)  # 持续上升
+    assert ctrl.should_grow() is False
+
+
+def test_controller_stops_after_max_fail():
+    """连续 max_fail 次无效生长后停止。"""
+    from src.growing_particle import GrowthController
+    ctrl = GrowthController(max_fail=2)
+    ctrl.record_growth(epoch=100, acc_before=0.80)
+    ctrl.record_growth_result(effective=False)
+    ctrl.record_growth(epoch=400, acc_before=0.80)
+    ctrl.record_growth_result(effective=False)
+    assert ctrl.growth_stopped is True
+
+
+def test_controller_resets_fail_on_success():
+    """有效生长重置失败计数。"""
+    from src.growing_particle import GrowthController
+    ctrl = GrowthController(max_fail=2)
+    ctrl.record_growth(epoch=100, acc_before=0.80)
+    ctrl.record_growth_result(effective=False)  # fail_count = 1
+    ctrl.record_growth(epoch=400, acc_before=0.82)
+    ctrl.record_growth_result(effective=True)   # fail_count = 0
+    assert ctrl.growth_stopped is False
+    assert ctrl._consecutive_fails == 0

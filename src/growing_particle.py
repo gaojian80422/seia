@@ -193,3 +193,86 @@ class GrowingParticleClassifier(nn.Module):
         finally:
             if was_training:
                 self.train()
+
+
+class GrowthController:
+    """生长控制器 — 管理触发、cooldown、终止逻辑。
+
+    Spec: docs/superpowers/specs/2026-03-20-particle-growth-design.md
+
+    工作流：
+    1. 每个 eval epoch 调用 record_acc()
+    2. 每个 epoch 调用 should_check() 判断是否到检查点
+    3. 到检查点时调用 should_grow() 判断是否需要生长
+    4. 生长后调用 record_growth()
+    5. cooldown 结束后调用 record_growth_result()
+    """
+
+    def __init__(self, check_interval: int = 100, cooldown: int = 200,
+                 improve_threshold: float = 0.01, max_fail: int = 2,
+                 max_nodes: int = 64, acc_delta: float = 0.005):
+        self.check_interval = check_interval
+        self.cooldown = cooldown
+        self.improve_threshold = improve_threshold
+        self.max_fail = max_fail
+        self.max_nodes = max_nodes
+        self.acc_delta = acc_delta  # δ = 0.5%
+
+        # 状态
+        self._acc_history: list[tuple[int, float]] = []  # (epoch, acc)
+        self._last_growth_epoch: int = -1
+        self._acc_before_growth: float = 0.0
+        self._consecutive_fails: int = 0
+        self.growth_stopped: bool = False
+        self._in_cooldown: bool = False
+
+    def record_acc(self, epoch: int, acc: float) -> None:
+        """记录验证精度。"""
+        self._acc_history.append((epoch, acc))
+
+    def should_check(self, epoch: int) -> bool:
+        """是否到了生长检查点。"""
+        if self.growth_stopped:
+            return False
+        # cooldown 期间不检查
+        if self._in_cooldown:
+            if epoch < self._last_growth_epoch + self.cooldown:
+                return False
+            self._in_cooldown = False
+        return epoch % self.check_interval == 0
+
+    def should_grow(self) -> bool:
+        """当前检查点是否应该触发生长（精度改善不足）。"""
+        if len(self._acc_history) < 10:
+            return False
+        half = len(self._acc_history) // 2
+        first_accs = [a for _, a in self._acc_history[:half]]
+        second_accs = [a for _, a in self._acc_history[half:]]
+        first_mean = sum(first_accs) / len(first_accs)
+        second_mean = sum(second_accs) / len(second_accs)
+
+        improvement = (second_mean - first_mean) / (first_mean + 1e-8)
+        should = improvement < self.improve_threshold
+        if should:
+            self._acc_history = []  # 只在触发生长时重置
+        return should
+
+    def record_growth(self, epoch: int, acc_before: float) -> None:
+        """记录生长事件。"""
+        self._last_growth_epoch = epoch
+        self._acc_before_growth = acc_before
+        self._in_cooldown = True
+        self._acc_history = []  # 重置窗口
+
+    def record_growth_result(self, effective: bool) -> None:
+        """评估生长是否有效。"""
+        if effective:
+            self._consecutive_fails = 0
+        else:
+            self._consecutive_fails += 1
+            if self._consecutive_fails >= self.max_fail:
+                self.growth_stopped = True
+
+    def is_growth_effective(self, current_acc: float) -> bool:
+        """cooldown 结束后评估：当前精度是否比生长前提升 ≥ δ。"""
+        return current_acc >= self._acc_before_growth + self.acc_delta
